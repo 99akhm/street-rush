@@ -626,6 +626,7 @@ const anchors = [
 const curve = new THREE.CatmullRomCurve3(anchors, true, 'catmullrom', 0.22);
 const ROAD_W = 10.6;
 const BARRIER_OFFSET = ROAD_W / 2 + 1.55;
+const CLEAR_TRACK_HALF_WIDTH = BARRIER_OFFSET - 0.15;
 const SEGMENTS = 640;
 
 // Cache track samples for fast lookup and minimap
@@ -708,6 +709,10 @@ function terrainHeight(x, z) {
   let height = (broad - 0.5) * 8.2 + (detail - 0.5) * 2.2 + ridges * 7.5;
   height *= smoothStep(11, 34, distanceToTrack(x, z));
   return Math.max(-1.2, height);
+}
+
+function isOutsideCleanTrack(x, z, margin = 1.25) {
+  return distanceToTrack(x, z) > CLEAR_TRACK_HALF_WIDTH + margin;
 }
 
 function buildProceduralTerrain() {
@@ -978,6 +983,9 @@ function buildGuardrail(sideSign) {
       idx.push(a + 1, a + 2, b + 1, a + 2, b + 2, b + 1);
       // Outer face
       idx.push(a + 2, a + 3, b + 2, a + 3, b + 3, b + 2);
+      // Bottom face and near-end closing face prevent shadow or
+      // backface gaps when the rail crosses camera-tight corners.
+      idx.push(a + 3, a, b + 3, a, b, b + 3);
     }
   }
 
@@ -1063,8 +1071,22 @@ for (let i = 0; i < TREE_COUNT; i++) {
   const sideSign = i % 2 === 0 ? -1 : 1;
   let offset = 20 + hash2(i, 2) * 27;
   if (sideSign > 0 && offset > 16 && offset < 27) offset += 11;
-  const x = sample.p.x + sample.side.x * sideSign * offset;
-  const z = sample.p.z + sample.side.z * sideSign * offset;
+  let x = sample.p.x + sample.side.x * sideSign * offset;
+  let z = sample.p.z + sample.side.z * sideSign * offset;
+  if (!isOutsideCleanTrack(x, z, 3.5)) {
+    offset += 8.5;
+  }
+  x = sample.p.x + sample.side.x * sideSign * offset;
+  z = sample.p.z + sample.side.z * sideSign * offset;
+  if (!isOutsideCleanTrack(x, z, 3.5)) {
+    treeDummy.position.set(x, -100, z);
+    treeDummy.scale.set(0, 0, 0);
+    treeDummy.updateMatrix();
+    treeTrunks.setMatrixAt(i, treeDummy.matrix);
+    treeLowerCrown.setMatrixAt(i, treeDummy.matrix);
+    treeUpperCrown.setMatrixAt(i, treeDummy.matrix);
+    continue;
+  }
   const groundY = terrainHeight(x, z);
   const scale = 0.78 + hash2(i, 4) * 0.72;
   const yaw = hash2(i, 5) * Math.PI * 2;
@@ -1108,9 +1130,21 @@ for (let i = 0; i < rockCount; i++) {
   const sideSign = hash2(i, 22) > 0.5 ? 1 : -1;
   let offset = 13 + hash2(i, 23) * 34;
   if (sideSign > 0 && offset > 16 && offset < 27) offset = 29 + hash2(i, 24) * 18;
-  const x = sample.p.x + sample.side.x * sideSign * offset;
-  const z = sample.p.z + sample.side.z * sideSign * offset;
+  let x = sample.p.x + sample.side.x * sideSign * offset;
+  let z = sample.p.z + sample.side.z * sideSign * offset;
+  if (!isOutsideCleanTrack(x, z, 2.5)) {
+    offset += 7.5;
+    x = sample.p.x + sample.side.x * sideSign * offset;
+    z = sample.p.z + sample.side.z * sideSign * offset;
+  }
   const size = 0.28 + hash2(i, 25) * 1.15;
+  if (!isOutsideCleanTrack(x, z, size + 1.4)) {
+    rockDummy.position.set(x, -100, z);
+    rockDummy.scale.set(0, 0, 0);
+    rockDummy.updateMatrix();
+    rocks.setMatrixAt(i, rockDummy.matrix);
+    continue;
+  }
   rockDummy.position.set(x, terrainHeight(x, z) + size * 0.42, z);
   rockDummy.rotation.set(hash2(i, 26) * 0.3, hash2(i, 27) * Math.PI * 2, hash2(i, 28) * 0.3);
   rockDummy.scale.set(size * (0.8 + hash2(i, 29) * 0.7), size * (0.55 + hash2(i, 30) * 0.55), size);
@@ -1154,8 +1188,20 @@ for (let i = 0; i < grassCount; i++) {
   const sideSign = hash2(i, 42) > 0.5 ? 1 : -1;
   let offset = 12.2 + hash2(i, 43) * 36;
   if (sideSign > 0 && offset > 16 && offset < 27) offset = 28 + hash2(i, 44) * 20;
-  const x = sample.p.x + sample.side.x * sideSign * offset;
-  const z = sample.p.z + sample.side.z * sideSign * offset;
+  let x = sample.p.x + sample.side.x * sideSign * offset;
+  let z = sample.p.z + sample.side.z * sideSign * offset;
+  if (!isOutsideCleanTrack(x, z, 1.25)) {
+    offset += 6;
+    x = sample.p.x + sample.side.x * sideSign * offset;
+    z = sample.p.z + sample.side.z * sideSign * offset;
+  }
+  if (!isOutsideCleanTrack(x, z, 1.25)) {
+    grassDummy.position.set(x, -100, z);
+    grassDummy.scale.set(0, 0, 0);
+    grassDummy.updateMatrix();
+    grassTufts.setMatrixAt(i, grassDummy.matrix);
+    continue;
+  }
   const height = 0.22 + hash2(i, 45) * 0.55;
   grassDummy.position.set(x, terrainHeight(x, z) - 0.035, z);
   grassDummy.rotation.set(0, hash2(i, 46) * Math.PI * 2, 0);
@@ -1847,7 +1893,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=cinematic-grade-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=clean-track-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
