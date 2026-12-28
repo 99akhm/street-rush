@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.js';
+import { loadGLB } from './vendor/glb-loader.js';
 
 // STREET RUSH 3D v2.0 — improved visuals, continuous barriers, smooth physics
 const scene = new THREE.Scene();
@@ -549,7 +550,8 @@ for (let i = 24; i < SEGMENTS; i += 48) {
 const carPresets = [
   { id: 'inferno', name: 'Inferno GT', color: 0xe52f42, style: 'sport', stats: 'Скорость ★★★☆  Нитро ★★★★' },
   { id: 'storm', name: 'Storm R', color: 0x39a9ff, style: 'race', stats: 'Скорость ★★★★  Управление ★★★' },
-  { id: 'phantom', name: 'Phantom X', color: 0xb78cff, style: 'wide', stats: 'Скорость ★★★  Нитро ★★★★' }
+  { id: 'phantom', name: 'Phantom X', color: 0xb78cff, style: 'wide', stats: 'Скорость ★★★  Нитро ★★★★' },
+  { id: 'm8-competition', name: 'BMW M8 Competition', color: 0x3d4246, model: 'bmw-m8', stats: 'Скорость ★★★★  Управление ★★★★' }
 ];
 
 const trackPresets = [
@@ -564,10 +566,16 @@ selectedCar = Math.max(0, Math.min(carPresets.length - 1, selectedCar));
 selectedTrack = Math.max(0, Math.min(trackPresets.length - 1, selectedTrack));
 
 // --- Car Builder ---
-function makeCar(color, style = 'sport') {
+function makeCar(color, style = 'sport', model = null) {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
+
+  if (model) {
+    bodyPivot.add(model.clone(true));
+    root.userData = { bodyPivot, wheels: [] };
+    return root;
+  }
 
   const paint = mat(color, 0.22, 0.65);
   const tire = mat(0x0b0f14, 0.94);
@@ -750,6 +758,7 @@ function renderMenu() {
         </div>
       </div>
       <button id="start">НАЧАТЬ ЗАЕЗД</button>
+      <p id="load-error" class="hint" role="alert"></p>
       <p class="hint">Кнопки на экране или W / A / S / D</p>`;
 }
 
@@ -768,7 +777,20 @@ function showOverlay(html) {
   $('card').classList.toggle('menu-card', html.includes('menu-grid'));
   $('overlay').classList.remove('hidden');
   const startBtn = $('start');
-  if (startBtn) startBtn.addEventListener('click', resetGame, { once: true });
+  if (startBtn) startBtn.addEventListener('click', async () => {
+    startBtn.disabled = true;
+    startBtn.textContent = 'ЗАГРУЗКА...';
+    const loadError = $('load-error');
+    if (loadError) loadError.textContent = '';
+    try {
+      await resetGame();
+    } catch (error) {
+      console.error('Не удалось загрузить модель автомобиля:', error);
+      if (loadError) loadError.textContent = 'Не удалось загрузить BMW M8. Проверьте подключение и попробуйте ещё раз.';
+      startBtn.disabled = false;
+      startBtn.textContent = 'НАЧАТЬ ЗАЕЗД';
+    }
+  });
   document.querySelectorAll('[data-car]').forEach(btn => {
     btn.addEventListener('click', () => {
       selectedCar = Number(btn.dataset.car);
@@ -792,10 +814,12 @@ function placeCar(t) {
   player.userData.bodyPivot.rotation.set(0, 0, 0);
 }
 
-function resetGame() {
+async function resetGame() {
   applyTrackTheme();
+  const preset = carPresets[selectedCar];
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb') : null;
   scene.remove(player);
-  player = makeCar(carPresets[selectedCar].color, carPresets[selectedCar].style);
+  player = makeCar(preset.color, preset.style, model);
   scene.add(player);
   rivals.forEach(r => scene.remove(r));
   rivals = [
