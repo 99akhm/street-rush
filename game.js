@@ -1,4 +1,4 @@
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import * as THREE from './vendor/three.module.js';
 
 // STREET RUSH 3D v2.0 — improved visuals, continuous barriers, smooth physics
 const scene = new THREE.Scene();
@@ -545,8 +545,26 @@ for (let i = 24; i < SEGMENTS; i += 48) {
   }
 }
 
+// --- Car & Track Selection ---
+const carPresets = [
+  { id: 'inferno', name: 'Inferno GT', color: 0xe52f42, style: 'sport', stats: 'Скорость ★★★☆  Нитро ★★★★' },
+  { id: 'storm', name: 'Storm R', color: 0x39a9ff, style: 'race', stats: 'Скорость ★★★★  Управление ★★★' },
+  { id: 'phantom', name: 'Phantom X', color: 0xb78cff, style: 'wide', stats: 'Скорость ★★★  Нитро ★★★★' }
+];
+
+const trackPresets = [
+  { id: 'city', name: 'Ночная городская', sky: 0x8ec1de, fog: 0x8ec1de, road: 0x252b33, curbs: 0xe03c31, preview: '' },
+  { id: 'neon', name: 'Неоновая кольцевая', sky: 0x18213a, fog: 0x18213a, road: 0x20243a, curbs: 0x31d5cc, preview: 'neon' },
+  { id: 'desert', name: 'Закатная канатка', sky: 0xd59661, fog: 0xb9794c, road: 0x5a4a3d, curbs: 0xf2c66d, preview: 'desert' }
+];
+
+let selectedCar = Number(localStorage.getItem('sr3d_selected_car') || 0);
+let selectedTrack = Number(localStorage.getItem('sr3d_selected_track') || 0);
+selectedCar = Math.max(0, Math.min(carPresets.length - 1, selectedCar));
+selectedTrack = Math.max(0, Math.min(trackPresets.length - 1, selectedTrack));
+
 // --- Car Builder ---
-function makeCar(color) {
+function makeCar(color, style = 'sport') {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
@@ -565,12 +583,13 @@ function makeCar(color) {
     return o;
   };
 
-  box(bodyPivot, 1.94, 0.46, 4.15, 0, 0.52, 0, paint);
-  box(bodyPivot, 1.8, 0.2, 1.38, 0, 0.76, 1.22, paint);
-  box(bodyPivot, 1.48, 0.62, 1.85, 0, 1.0, -0.22, glassMat);
-  box(bodyPivot, 1.24, 0.12, 1.12, 0, 1.35, -0.22, paint);
-  box(bodyPivot, 1.92, 0.16, 0.5, 0, 0.56, -1.96, darkMat);
-  box(bodyPivot, 2.18, 0.12, 0.46, 0, 1.06, -2.02, darkMat);
+  const widths = style === 'wide' ? [2.18, 2.02, 1.66, 1.38] : style === 'race' ? [1.82, 1.68, 1.38, 1.16] : [1.94, 1.8, 1.48, 1.24];
+  box(bodyPivot, widths[0], style === 'race' ? 0.38 : 0.46, style === 'race' ? 4.3 : 4.15, 0, 0.52, 0, paint);
+  box(bodyPivot, widths[1], style === 'wide' ? 0.26 : 0.2, 1.38, 0, 0.76, 1.22, paint);
+  box(bodyPivot, widths[2], style === 'race' ? 0.52 : 0.62, style === 'wide' ? 2.05 : 1.85, 0, 1.0, -0.22, glassMat);
+  box(bodyPivot, widths[3], style === 'wide' ? 0.18 : 0.12, style === 'race' ? 1.28 : 1.12, 0, 1.35, -0.22, paint);
+  box(bodyPivot, widths[0] - 0.02, style === 'race' ? 0.24 : 0.16, 0.5, 0, 0.56, -1.96, darkMat);
+  box(bodyPivot, widths[0] + 0.24, 0.12, 0.46, 0, style === 'race' ? 1.16 : 1.06, -2.02, darkMat);
   // Spoiler uprights
   box(bodyPivot, 0.1, 0.42, 0.24, -0.68, 0.86, -1.95, darkMat);
   box(bodyPivot, 0.1, 0.42, 0.24, 0.68, 0.86, -1.95, darkMat);
@@ -602,11 +621,15 @@ function makeCar(color) {
   return root;
 }
 
-const player = makeCar(0xe52f42);
+let player = makeCar(carPresets[selectedCar].color, carPresets[selectedCar].style);
 scene.add(player);
 
 const rivalOffsets = [-2.2, 2.0, -0.4];
-const rivals = [makeCar(0xffb52e), makeCar(0x39a9ff), makeCar(0xb78cff)];
+let rivals = [
+  makeCar(0xffb52e, 'race'),
+  makeCar(0x39a9ff, 'sport'),
+  makeCar(0xb78cff, 'wide')
+];
 rivals.forEach(r => scene.add(r));
 const rivalT = [0.14, 0.47, 0.72];
 const rivalState = rivals.map((_, i) => ({
@@ -698,19 +721,68 @@ const $ = id => document.getElementById(id);
 const mapCanvas = $('minimap');
 const mapCtx = mapCanvas.getContext('2d');
 
-const initialCard = `
-  <h1>STREET RUSH</h1>
-  <div class="tag">3D ARCADE RACING · v2.0</div>
-  <p>Улучшенные текстуры дороги, сплошные отбойники, плавный руль и физика скольжения.</p>
-  <button id="start">СТАРТОВАТЬ</button>
-  <p class="hint">Кнопки на экране или W / A / S / D</p>
-`;
+function renderMenu() {
+  return `
+      <h1>STREET RUSH</h1>
+      <div class="tag">3D ARCADE RACING · v3.0</div>
+      <div class="menu-grid">
+        <div class="select-group">
+          <span class="select-title">Выбор машины</span>
+          <div class="option-list">
+            ${carPresets.map((car, i) => `
+              <button class="option-card ${i === selectedCar ? 'selected' : ''}" data-car="${i}">
+                <div class="car-preview" style="background:${'#' + car.color.toString(16).padStart(6, '0')}"></div>
+                <strong>${car.name}</strong>
+                <span>${car.stats}</span>
+              </button>`).join('')}
+          </div>
+        </div>
+        <div class="select-group">
+          <span class="select-title">Выбор трассы</span>
+          <div class="option-list">
+            ${trackPresets.map((track, i) => `
+              <button class="option-card ${i === selectedTrack ? 'selected' : ''}" data-track="${i}">
+                <div class="track-preview ${track.preview}"></div>
+                <strong>${track.name}</strong>
+                <span>${i === 0 ? 'Классический асфальт' : i === 1 ? 'Тёмное небо и Неон' : 'Песочный закат'}</span>
+              </button>`).join('')}
+          </div>
+        </div>
+      </div>
+      <button id="start">НАЧАТЬ ЗАЕЗД</button>
+      <p class="hint">Кнопки на экране или W / A / S / D</p>`;
+}
+
+function applyTrackTheme() {
+  const track = trackPresets[selectedTrack];
+  scene.background.setHex(track.sky);
+  scene.fog.color.setHex(track.fog);
+  asphaltMat.color.setHex(track.road);
+  curbMat.color.setHex(track.curbs);
+  localStorage.setItem('sr3d_selected_track', String(selectedTrack));
+  localStorage.setItem('sr3d_selected_car', String(selectedCar));
+}
 
 function showOverlay(html) {
   $('card').innerHTML = html;
+  $('card').classList.toggle('menu-card', html.includes('menu-grid'));
   $('overlay').classList.remove('hidden');
   const startBtn = $('start');
   if (startBtn) startBtn.addEventListener('click', resetGame, { once: true });
+  document.querySelectorAll('[data-car]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      selectedCar = Number(btn.dataset.car);
+      localStorage.setItem('sr3d_selected_car', String(selectedCar));
+      showOverlay(renderMenu());
+    });
+  });
+  document.querySelectorAll('[data-track]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      selectedTrack = Number(btn.dataset.track);
+      applyTrackTheme();
+      showOverlay(renderMenu());
+    });
+  });
 }
 
 function placeCar(t) {
@@ -721,6 +793,17 @@ function placeCar(t) {
 }
 
 function resetGame() {
+  applyTrackTheme();
+  scene.remove(player);
+  player = makeCar(carPresets[selectedCar].color, carPresets[selectedCar].style);
+  scene.add(player);
+  rivals.forEach(r => scene.remove(r));
+  rivals = [
+    makeCar(0xffb52e, 'race'),
+    makeCar(0x39a9ff, 'sport'),
+    makeCar(0xb78cff, 'wide')
+  ];
+  rivals.forEach(r => scene.add(r));
   speed = 0;
   lateralVel = 0;
   yawVel = 0;
@@ -758,6 +841,7 @@ function resetGame() {
 function updateBestHud() {
   $('best').textContent = 'BEST LAP: ' + (bestLap ? fmt(bestLap) : '--:--.--');
 }
+applyTrackTheme();
 updateBestHud();
 $('soundBtn').addEventListener('click', () => {
   sound.enabled = !sound.enabled;
@@ -772,12 +856,12 @@ $('qualityBtn').addEventListener('click', () => {
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, highQuality ? 1.75 : 1.0));
   renderer.setSize(innerWidth, innerHeight);
 });
-showOverlay(initialCard);
+showOverlay(renderMenu());
 $('restart').addEventListener('click', () => {
   started = false;
   speed = 0;
   clearControls();
-  showOverlay(initialCard);
+  showOverlay(renderMenu());
 });
 
 function fmt(t) {
