@@ -151,7 +151,10 @@ const compositeMaterial = new THREE.ShaderMaterial({
     uExposure: { value: 1.025 },
     uContrast: { value: 1.08 },
     uSaturation: { value: 1.06 },
-    uAspect: { value: innerWidth / innerHeight }
+    uAspect: { value: innerWidth / innerHeight },
+    uTime: { value: 0 },
+    uSpeed: { value: 0 },
+    uNitro: { value: 0 }
   },
   vertexShader: postVertexShader,
   fragmentShader: `
@@ -163,9 +166,19 @@ const compositeMaterial = new THREE.ShaderMaterial({
     uniform float uContrast;
     uniform float uSaturation;
     uniform float uAspect;
+    uniform float uTime;
+    uniform float uSpeed;
+    uniform float uNitro;
     varying vec2 vUv;
     void main() {
+      vec2 radialDirection = (vUv - vec2(0.5)) * 0.011;
+      float motionAmount = smoothstep(0.12, 1.0, uSpeed / 58.0) * (0.24 + uNitro * 0.76);
       vec3 sceneColor = texture2D(tScene, vUv).rgb;
+      sceneColor *= 0.31;
+      sceneColor += texture2D(tScene, vUv - radialDirection * motionAmount).rgb * 0.23;
+      sceneColor += texture2D(tScene, vUv - radialDirection * motionAmount * 0.5).rgb * 0.18;
+      sceneColor += texture2D(tScene, vUv + radialDirection * motionAmount * 0.5).rgb * 0.16;
+      sceneColor += texture2D(tScene, vUv + radialDirection * motionAmount).rgb * 0.12;
       vec3 bloomColor = texture2D(tBloom, vUv).rgb;
       vec3 godRays = texture2D(tGodRays, vUv).rgb;
       vec3 color = (sceneColor + bloomColor * uStrength + godRays) * uExposure;
@@ -181,6 +194,12 @@ const compositeMaterial = new THREE.ShaderMaterial({
       vec2 centeredUv = (vUv - 0.5) * vec2(uAspect, 1.0);
       float edgeFade = smoothstep(0.52, 1.16, length(centeredUv) * 1.55);
       color *= 1.0 - edgeFade * 0.18;
+
+      float filmNoise = fract(sin(dot(vUv * (uTime * 43.0 + 17.0), vec2(12.9898, 78.233))) * 43758.5453);
+      color += (filmNoise - 0.5) * 0.018;
+
+      float letterbox = smoothstep(0.445, 0.455, abs(vUv.y - 0.5));
+      color *= 1.0 - letterbox * 0.96;
 
       gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
       #include <colorspace_fragment>
@@ -206,6 +225,9 @@ function resizeBloomTargets() {
 
 function renderWithBloom() {
   camera.updateMatrixWorld();
+  compositeMaterial.uniforms.uTime.value = time;
+  compositeMaterial.uniforms.uSpeed.value = Math.abs(speed);
+  compositeMaterial.uniforms.uNitro.value = controls.nitro && nitro > 2 ? 1 : 0;
   const sunScreenPosition = sun.position.clone().normalize().multiplyScalar(180).add(camera.position).project(camera);
   const sunOnScreen =
     sunScreenPosition.z > -1 &&
@@ -1893,7 +1915,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=clean-track-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=cinematic-visuals-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
@@ -2369,12 +2391,15 @@ function update(dt) {
   $('timer').textContent = fmt(time);
 
   // Dynamic chase camera with subtle FOV boost and impact shake
-  const targetFov = 58 + Math.min(12, Math.abs(speed) * 0.25);
+  const boosting = controls.nitro && nitro > 2 && speed > 4;
+  const targetFov = 58 + Math.min(14, Math.abs(speed) * 0.24) + (boosting ? 4 : 0);
   camera.fov += (targetFov - camera.fov) * 0.08;
   camera.updateProjectionMatrix();
 
   const carPos = new THREE.Vector3(player.position.x, player.position.y, player.position.z);
-  const camOffset = new THREE.Vector3(0, 7.6, -13.8).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.rotation.y);
+  const chaseDistance = boosting ? 15.1 : 13.8;
+  const chaseHeight = boosting ? 7.1 : 7.6;
+  const camOffset = new THREE.Vector3(0, chaseHeight, -chaseDistance).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.rotation.y);
   camera.position.lerp(carPos.clone().add(camOffset), 0.11);
   if (cameraShake > 0.01) {
     camera.position.x += (Math.random() - 0.5) * cameraShake;
