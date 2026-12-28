@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.js';
+import { loadGLB } from './vendor/glb-loader.js';
 
 // STREET RUSH 3D v2.0 — improved visuals, continuous barriers, smooth physics
 const scene = new THREE.Scene();
@@ -421,6 +422,37 @@ scene.add(atmosphere);
 
 const mat = (c, r = 0.8, m = 0, extra = {}) =>
   new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m, ...extra });
+
+function createCarEnvironment() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const context = canvas.getContext('2d');
+  const sky = context.createLinearGradient(0, 0, 0, canvas.height);
+  sky.addColorStop(0, '#172332');
+  sky.addColorStop(0.44, '#9eb6c3');
+  sky.addColorStop(0.52, '#d8e0df');
+  sky.addColorStop(0.68, '#56616a');
+  sky.addColorStop(1, '#111923');
+  context.fillStyle = sky;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  for (const [x, width, opacity] of [[52, 38, 0.8], [205, 64, 0.56], [390, 42, 0.7]]) {
+    const highlight = context.createLinearGradient(x, 0, x + width, 0);
+    highlight.addColorStop(0, 'rgba(255,255,255,0)');
+    highlight.addColorStop(0.5, `rgba(237,247,255,${opacity})`);
+    highlight.addColorStop(1, 'rgba(255,255,255,0)');
+    context.fillStyle = highlight;
+    context.fillRect(x, 36, width, 140);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+const carEnvironment = createCarEnvironment();
 
 // --- Procedural Canvas Textures ---
 function createAsphaltTexture() {
@@ -1470,8 +1502,57 @@ function makeCar(color, style = 'sport', model = null) {
   root.add(bodyPivot);
 
   if (model) {
-    bodyPivot.add(model.clone(true));
-    root.userData = { bodyPivot, wheels: [] };
+    const modelRoot = model.clone(true);
+    const wheelParts = {
+      tire: modelRoot.getObjectByName('gsrteanaj32_tire2_8'),
+      rim: modelRoot.getObjectByName('gsrteanaj32_wheel_kranze_9'),
+      unusedTire: modelRoot.getObjectByName('gsrteanaj32_tire_32'),
+      unusedRim: modelRoot.getObjectByName('gsrteanaj32_wheel_67')
+    };
+    if (Object.values(wheelParts).some(part => !part)) {
+      throw new Error('Nissan Teana model is missing a wheel component');
+    }
+    const tireTemplate = wheelParts.tire.clone(true);
+    const rimTemplate = wheelParts.rim.clone(true);
+    for (const part of Object.values(wheelParts)) part.parent.remove(part);
+
+    modelRoot.updateMatrixWorld(true);
+    const bounds = new THREE.Box3();
+    modelRoot.traverse(part => {
+      if (!part.isMesh) return;
+      if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
+      bounds.union(part.geometry.boundingBox.clone().applyMatrix4(part.matrixWorld));
+    });
+    const dimensions = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    const fitScale = Math.min(4.6 / dimensions.z, 2.05 / dimensions.x, 1.55 / dimensions.y);
+    modelRoot.scale.setScalar(fitScale);
+    modelRoot.position.set(-center.x * fitScale, 0, -center.z * fitScale);
+    modelRoot.traverse(part => {
+      if (!part.isMesh) return;
+      const materials = Array.isArray(part.material) ? part.material : [part.material];
+      for (const material of materials) {
+        if (!material.isMeshStandardMaterial) continue;
+        material.envMap = carEnvironment;
+        material.envMapIntensity = material.name === 'gsrteanaj32' ? 0.9 : 0.28;
+        material.needsUpdate = true;
+      }
+    });
+    const wheels = [];
+    for (const z of [-1.34, 1.34]) {
+      for (const side of [-1, 1]) {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.76, 0.32, z);
+        const spin = new THREE.Group();
+        spin.rotation.y = side < 0 ? Math.PI : 0;
+        spin.add(tireTemplate.clone(true), rimTemplate.clone(true));
+        pivot.add(spin);
+        modelRoot.add(pivot);
+        wheels.push({ pivot, front: z > 0, mesh: spin });
+      }
+    }
+    bodyPivot.add(modelRoot);
+    root.userData = { bodyPivot, wheels };
     return root;
   }
 
@@ -1717,6 +1798,7 @@ function makeCar(color, style = 'sport', model = null) {
   return root;
 }
 
+let playerModel;
 let player = makeCar(0x73787d, 'sport');
 scene.add(player);
 
@@ -1815,7 +1897,7 @@ function renderMenu() {
           </div>
         </div>
       </div>
-      <p class="hint">Пока используется временная машина для заезда.</p>
+      <p class="hint">Nissan Teana J32 · 2012 · серебристый кузов</p>
       <button id="start">НАЧАТЬ ЗАЕЗД</button>
       <p id="load-error" class="hint" role="alert"></p>
       <p class="hint">Кнопки на экране или W / A / S / D</p>`;
@@ -1867,8 +1949,11 @@ function placeCar(t) {
 
 async function resetGame() {
   applyTrackTheme();
+  if (!playerModel) {
+    playerModel = await loadGLB('./assets/nissan-teana-j32.glb.gz?v=nissan-teana-v2');
+  }
   scene.remove(player);
-  player = makeCar(0x73787d, 'sport');
+  player = makeCar(0x73787d, 'sport', playerModel);
   scene.add(player);
   speed = 0;
   lateralVel = 0;

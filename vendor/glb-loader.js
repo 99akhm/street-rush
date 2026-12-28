@@ -1,15 +1,16 @@
 import * as THREE from './three.module.js';
 
 const componentTypes = {
-  5120: { bytes: 1, read: (view, offset) => view.getInt8(offset) },
-  5121: { bytes: 1, read: (view, offset) => view.getUint8(offset) },
-  5122: { bytes: 2, read: (view, offset) => view.getInt16(offset, true) },
-  5123: { bytes: 2, read: (view, offset) => view.getUint16(offset, true) },
-  5125: { bytes: 4, read: (view, offset) => view.getUint32(offset, true) },
-  5126: { bytes: 4, read: (view, offset) => view.getFloat32(offset, true) }
+  5120: { bytes: 1, array: Int8Array, read: (view, offset) => view.getInt8(offset) },
+  5121: { bytes: 1, array: Uint8Array, read: (view, offset) => view.getUint8(offset) },
+  5122: { bytes: 2, array: Int16Array, read: (view, offset) => view.getInt16(offset, true) },
+  5123: { bytes: 2, array: Uint16Array, read: (view, offset) => view.getUint16(offset, true) },
+  5125: { bytes: 4, array: Uint32Array, read: (view, offset) => view.getUint32(offset, true) },
+  5126: { bytes: 4, array: Float32Array, read: (view, offset) => view.getFloat32(offset, true) }
 };
 
 const itemSizes = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+const isLittleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 function readAccessor(json, binary, index) {
   const accessor = json.accessors[index];
@@ -18,12 +19,27 @@ function readAccessor(json, binary, index) {
   const itemSize = itemSizes[accessor.type];
   if (!component || !itemSize || !viewInfo) throw new Error('Unsupported GLB accessor');
 
-  const view = new DataView(binary, viewInfo.byteOffset || 0, viewInfo.byteLength);
+  const viewOffset = viewInfo.byteOffset || 0;
+  const accessorOffset = accessor.byteOffset || 0;
   const stride = viewInfo.byteStride || component.bytes * itemSize;
+  const byteOffset = binary.byteOffset + viewOffset + accessorOffset;
+  if (
+    isLittleEndian &&
+    !accessor.normalized &&
+    stride === component.bytes * itemSize &&
+    byteOffset % component.bytes === 0
+  ) {
+    return {
+      values: new component.array(binary.buffer, byteOffset, accessor.count * itemSize),
+      itemSize
+    };
+  }
+
+  const view = new DataView(binary.buffer, binary.byteOffset + viewOffset, viewInfo.byteLength);
   const values = new (accessor.componentType === 5126 ? Float32Array : Uint32Array)(accessor.count * itemSize);
   for (let i = 0; i < accessor.count; i++) {
     for (let j = 0; j < itemSize; j++) {
-      values[i * itemSize + j] = component.read(view, (accessor.byteOffset || 0) + i * stride + j * component.bytes);
+      values[i * itemSize + j] = component.read(view, accessorOffset + i * stride + j * component.bytes);
     }
   }
   return { values, itemSize };
@@ -32,20 +48,45 @@ function readAccessor(json, binary, index) {
 function makeMaterial(definition = {}) {
   const pbr = definition.pbrMetallicRoughness || {};
   const color = pbr.baseColorFactor || [1, 1, 1, 1];
-  return new THREE.MeshStandardMaterial({
-    color: new THREE.Color().setRGB(color[0], color[1], color[2], THREE.SRGBColorSpace),
+  const isBodyPaint = definition.name === 'gsrteanaj32';
+  const materialColor = new THREE.Color().setRGB(color[0], color[1], color[2], THREE.SRGBColorSpace);
+  if (isBodyPaint) materialColor.set(0x747a80);
+  const emissive = definition.name === 'gsrteanaj32_headlights'
+    ? 0xb5d8ff
+    : definition.name === 'gsrteanaj32_taillights' ? 0xff1428 : 0x000000;
+  const materialOptions = {
+    name: definition.name || '',
+    color: materialColor,
     metalness: pbr.metallicFactor || 0,
     roughness: pbr.roughnessFactor ?? 1,
     opacity: color[3],
+    emissive,
+    emissiveIntensity: emissive ? 0.85 : 0,
     transparent: definition.alphaMode === 'BLEND' || color[3] < 1,
     side: definition.doubleSided ? THREE.DoubleSide : THREE.FrontSide
-  });
+  };
+  if (isBodyPaint) {
+    return new THREE.MeshPhysicalMaterial({
+      ...materialOptions,
+      metalness: 0.58,
+      roughness: 0.28,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.18
+    });
+  }
+  return new THREE.MeshStandardMaterial(materialOptions);
 }
 
 export async function loadGLB(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`GLB request failed: ${response.status}`);
-  const buffer = await response.arrayBuffer();
+  let buffer = await response.arrayBuffer();
+  const magic = new Uint8Array(buffer, 0, 2);
+  if (magic[0] === 0x1f && magic[1] === 0x8b) {
+    if (typeof DecompressionStream !== 'function') throw new Error('Gzip decompression is not supported');
+    const decompressed = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+    buffer = await new Response(decompressed).arrayBuffer();
+  }
   const header = new DataView(buffer);
   if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2) {
     throw new Error('Invalid GLB 2.0 file');
@@ -59,7 +100,7 @@ export async function loadGLB(url) {
     const type = header.getUint32(offset + 4, true);
     offset += 8;
     if (type === 0x4e4f534a) json = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, offset, length)));
-    if (type === 0x004e4942) binary = buffer.slice(offset, offset + length);
+    if (type === 0x004e4942) binary = new Uint8Array(buffer, offset, length);
     offset += length;
   }
   if (!json || !binary) throw new Error('GLB is missing JSON or binary data');
@@ -70,6 +111,7 @@ export async function loadGLB(url) {
   function addNode(index, parent) {
     const definition = json.nodes[index];
     const node = new THREE.Group();
+    node.name = definition.name || '';
     if (definition.matrix) {
       node.matrix.fromArray(definition.matrix);
       node.matrixAutoUpdate = false;
