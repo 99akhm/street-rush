@@ -112,6 +112,56 @@ sun.shadow.camera.bottom = -d;
 sun.shadow.bias = -0.0005;
 scene.add(sun);
 
+// --- Atmospheric scattering sky ---
+const atmosphereUniforms = {
+  uSunDirection: { value: sun.position.clone().normalize() },
+  uSunColor: { value: new THREE.Color(0xfff1cf) },
+  uHazeColor: { value: new THREE.Color(0x91bdd4) },
+  uRayleighStrength: { value: 1.08 }
+};
+const atmosphereMaterial = new THREE.ShaderMaterial({
+  uniforms: atmosphereUniforms,
+  vertexShader: `
+    varying vec3 vAtmosphereDirection;
+    void main() {
+      vAtmosphereDirection = normalize(position);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform vec3 uSunDirection;
+    uniform vec3 uSunColor;
+    uniform vec3 uHazeColor;
+    uniform float uRayleighStrength;
+    varying vec3 vAtmosphereDirection;
+
+    void main() {
+      vec3 direction = normalize(vAtmosphereDirection);
+      float zenith = clamp(direction.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 zenithColor = mix(uHazeColor, vec3(0.20, 0.49, 0.82), pow(zenith, 0.58));
+
+      float horizon = pow(1.0 - abs(direction.y), 7.0);
+      vec3 horizonColor = mix(uHazeColor, vec3(0.86, 0.91, 0.88), 0.52);
+      vec3 color = mix(horizonColor, zenithColor, smoothstep(0.0, 0.78, zenith));
+
+      float sunCos = dot(direction, uSunDirection);
+      float mie = pow(max(sunCos, 0.0), 38.0) * 0.58;
+      float rayleigh = pow(max(sunCos, 0.0), 3.0) * uRayleighStrength;
+      color += uSunColor * (mie + rayleigh * 0.12);
+
+      float opticalDepth = pow(1.0 - zenith, 3.2);
+      color = mix(color, uHazeColor, opticalDepth * 0.22);
+      gl_FragColor = vec4(color, 1.0);
+    }
+  `,
+  side: THREE.BackSide,
+  depthWrite: false,
+  fog: false
+});
+const atmosphere = new THREE.Mesh(new THREE.SphereGeometry(340, 48, 24), atmosphereMaterial);
+atmosphere.renderOrder = -10;
+scene.add(atmosphere);
+
 const mat = (c, r = 0.8, m = 0, extra = {}) =>
   new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m, ...extra });
 
@@ -787,6 +837,94 @@ function spawnSparks(pos, dir, count = 8) {
   }
 }
 
+// --- GPU-driven race particles ---
+const GPU_PARTICLE_COUNT = 900;
+const gpuParticlePositions = new Float32Array(GPU_PARTICLE_COUNT * 3);
+const gpuParticleSeeds = new Float32Array(GPU_PARTICLE_COUNT * 3);
+const gpuParticleSizes = new Float32Array(GPU_PARTICLE_COUNT);
+for (let i = 0; i < GPU_PARTICLE_COUNT; i++) {
+  gpuParticlePositions[i * 3] = 0;
+  gpuParticlePositions[i * 3 + 1] = 0;
+  gpuParticlePositions[i * 3 + 2] = 0;
+  gpuParticleSeeds[i * 3] = Math.random();
+  gpuParticleSeeds[i * 3 + 1] = Math.random();
+  gpuParticleSeeds[i * 3 + 2] = Math.random();
+  gpuParticleSizes[i] = 0.055 + Math.random() * 0.16;
+}
+
+const gpuParticleGeometry = new THREE.BufferGeometry();
+gpuParticleGeometry.setAttribute('position', new THREE.BufferAttribute(gpuParticlePositions, 3));
+gpuParticleGeometry.setAttribute('aSeed', new THREE.BufferAttribute(gpuParticleSeeds, 3));
+gpuParticleGeometry.setAttribute('aSize', new THREE.BufferAttribute(gpuParticleSizes, 1));
+
+const gpuParticleUniforms = {
+  uTime: { value: 0 },
+  uEmitter: { value: new THREE.Vector3() },
+  uForward: { value: new THREE.Vector3(0, 0, 1) },
+  uRight: { value: new THREE.Vector3(1, 0, 0) },
+  uSpeed: { value: 0 },
+  uNitro: { value: 0 },
+  uPixelRatio: { value: Math.min(devicePixelRatio || 1, 1.75) }
+};
+const gpuParticleMaterial = new THREE.ShaderMaterial({
+  uniforms: gpuParticleUniforms,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.NormalBlending,
+  vertexShader: `
+    attribute vec3 aSeed;
+    attribute float aSize;
+    uniform float uTime;
+    uniform vec3 uEmitter;
+    uniform vec3 uForward;
+    uniform vec3 uRight;
+    uniform float uSpeed;
+    uniform float uNitro;
+    uniform float uPixelRatio;
+    varying float vLife;
+    varying float vNitro;
+    varying float vSpeed;
+
+    void main() {
+      float cycle = fract(aSeed.x * 5.0 + uTime * (0.24 + uSpeed * 0.008));
+      vec3 side = uRight * (aSeed.y - 0.5) * (1.15 + uSpeed * 0.035);
+      vec3 backward = -uForward * (cycle * (5.8 + uSpeed * 0.14));
+      vec3 wind = vec3(sin(uTime * 1.7 + aSeed.z * 19.0), 0.0, cos(uTime * 1.1 + aSeed.y * 13.0));
+      vec3 local = side + backward + wind * (0.10 + cycle * 0.24);
+      local.y += 0.12 + cycle * (0.24 + aSeed.z * 0.80);
+      vec3 world = uEmitter + local;
+
+      vec4 mvPosition = modelViewMatrix * vec4(world, 1.0);
+      float speedScale = 0.65 + clamp(uSpeed / 40.0, 0.0, 1.0);
+      gl_PointSize = aSize * uPixelRatio * speedScale * (54.0 / max(1.0, -mvPosition.z));
+      gl_Position = projectionMatrix * mvPosition;
+      vLife = 1.0 - cycle;
+      vNitro = uNitro;
+      vSpeed = uSpeed;
+    }
+  `,
+  fragmentShader: `
+    varying float vLife;
+    varying float vNitro;
+    varying float vSpeed;
+    void main() {
+      vec2 point = gl_PointCoord - 0.5;
+      float radius = dot(point, point);
+      if (radius > 0.25) discard;
+      float edge = smoothstep(0.25, 0.04, radius);
+      vec3 dust = vec3(0.64, 0.48, 0.29);
+      vec3 nitro = vec3(0.18, 0.82, 1.0);
+      vec3 color = mix(dust, nitro, vNitro);
+      float activity = clamp((vSpeed - 3.0) / 16.0, 0.0, 1.0);
+      gl_FragColor = vec4(color, edge * vLife * (0.38 + vNitro * 0.48) * max(activity, vNitro));
+    }
+  `
+});
+const gpuParticles = new THREE.Points(gpuParticleGeometry, gpuParticleMaterial);
+gpuParticles.frustumCulled = false;
+gpuParticles.renderOrder = 3;
+scene.add(gpuParticles);
+
 const MARK_COUNT = 180;
 const markGeo = new THREE.PlaneGeometry(0.42, 1.15);
 markGeo.rotateX(-Math.PI / 2);
@@ -1096,7 +1234,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=gerstner-pwa-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=gpu-atmosphere-pwa-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
@@ -1158,6 +1296,7 @@ $('qualityBtn').addEventListener('click', () => {
   renderer.shadowMap.enabled = highQuality;
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, highQuality ? 1.75 : 1.0));
   renderer.setSize(innerWidth, innerHeight);
+  gpuParticleUniforms.uPixelRatio.value = Math.min(devicePixelRatio || 1, highQuality ? 1.75 : 1.0);
 });
 let installPrompt = null;
 window.addEventListener('beforeinstallprompt', event => {
@@ -1606,6 +1745,18 @@ function animate(now) {
   requestAnimationFrame(animate);
   const dt = Math.min((now - last) / 1000, 0.033);
   last = now;
+  atmosphere.position.copy(camera.position);
+  atmosphereUniforms.uSunDirection.value.copy(sun.position).normalize();
+  atmosphereUniforms.uHazeColor.value.setHex(trackPresets[selectedTrack].fog);
+
+  const yaw = player.rotation.y;
+  gpuParticleUniforms.uForward.value.set(Math.sin(yaw), 0, Math.cos(yaw));
+  gpuParticleUniforms.uRight.value.set(Math.cos(yaw), 0, -Math.sin(yaw));
+  gpuParticleUniforms.uEmitter.value.copy(player.position).addScaledVector(gpuParticleUniforms.uForward.value, -2.1);
+  gpuParticleUniforms.uEmitter.value.y = Math.max(0.35, player.position.y + 0.45);
+  gpuParticleUniforms.uSpeed.value = Math.abs(speed);
+  gpuParticleUniforms.uNitro.value = controls.nitro && nitro > 2 ? 1 : 0;
+  gpuParticleUniforms.uTime.value = time;
   if (riverUniform) riverUniform.value = time;
   update(dt);
   renderer.render(scene, camera);
