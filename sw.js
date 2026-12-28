@@ -1,13 +1,13 @@
-const CACHE_NAME = 'habib-racing-pwa-rounded-car-models-v1';
+const CACHE_NAME = 'habib-racing-pwa-instanced-scenery-v1';
 const APP_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon.svg',
-  './game.js?v=rounded-car-models-1',
+  './game.js?v=instanced-scenery-1',
   './vendor/three.module.js',
   './vendor/glb-loader.js',
-  './assets/bmw-m8-competition-2022-gray.glb?v=rounded-car-models-1'
+  './assets/bmw-m8-competition-2022-gray.glb?v=instanced-scenery-1'
 ];
 
 self.addEventListener('install', event => {

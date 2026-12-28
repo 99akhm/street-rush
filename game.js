@@ -708,24 +708,140 @@ function buildGuardrail(sideSign) {
 buildGuardrail(-1);
 buildGuardrail(1);
 
-// Scenic trees (avoiding track overlap)
+// Procedural instancing keeps the trackside forest and ground cover to a few draw calls.
 const trunkMat = mat(0x5c3e26, 0.9);
-const leafMats = [mat(0x215735, 0.85), mat(0x2a693e, 0.85), mat(0x357847, 0.85)];
-for (let i = 0; i < 88; i++) {
-  const t = (i * 0.61803398875) % 1;
-  const { p, side } = frame(t);
-  const sgn = i % 2 ? 1 : -1;
-  const c = p.clone().addScaledVector(side, sgn * (15 + (i % 4) * 2.8));
-  const groundHeight = terrainHeight(c.x, c.z);
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 2.2, 6), trunkMat);
-  trunk.position.set(c.x, groundHeight + 1.0, c.z);
-  trunk.castShadow = true;
-  scene.add(trunk);
-  const crown = new THREE.Mesh(new THREE.ConeGeometry(1.8 + (i % 3) * 0.2, 4.4 + (i % 2) * 0.6, 7), leafMats[i % 3]);
-  crown.position.set(c.x, groundHeight + 3.8, c.z);
-  crown.castShadow = true;
-  scene.add(crown);
+const leafMat = mat(0xffffff, 0.88);
+const TREE_COUNT = 132;
+const treeTrunks = new THREE.InstancedMesh(
+  new THREE.CylinderGeometry(0.18, 0.28, 2.2, 7),
+  trunkMat,
+  TREE_COUNT
+);
+const treeLowerCrown = new THREE.InstancedMesh(
+  new THREE.ConeGeometry(2.0, 3.4, 8),
+  leafMat,
+  TREE_COUNT
+);
+const treeUpperCrown = new THREE.InstancedMesh(
+  new THREE.ConeGeometry(1.45, 3.2, 8),
+  leafMat,
+  TREE_COUNT
+);
+treeTrunks.castShadow = treeLowerCrown.castShadow = treeUpperCrown.castShadow = true;
+treeTrunks.receiveShadow = treeLowerCrown.receiveShadow = treeUpperCrown.receiveShadow = true;
+
+const treeDummy = new THREE.Object3D();
+const instanceColor = new THREE.Color();
+for (let i = 0; i < TREE_COUNT; i++) {
+  const sampleIndex = Math.floor(((i + hash2(i, 8)) / TREE_COUNT) * SEGMENTS) % SEGMENTS;
+  const sample = trackSamples[sampleIndex];
+  const sideSign = i % 2 === 0 ? -1 : 1;
+  let offset = 20 + hash2(i, 2) * 27;
+  if (sideSign > 0 && offset > 16 && offset < 27) offset += 11;
+  const x = sample.p.x + sample.side.x * sideSign * offset;
+  const z = sample.p.z + sample.side.z * sideSign * offset;
+  const groundY = terrainHeight(x, z);
+  const scale = 0.78 + hash2(i, 4) * 0.72;
+  const yaw = hash2(i, 5) * Math.PI * 2;
+
+  treeDummy.position.set(x, groundY + scale, z);
+  treeDummy.rotation.set(0, yaw, 0);
+  treeDummy.scale.set(scale, scale, scale);
+  treeDummy.updateMatrix();
+  treeTrunks.setMatrixAt(i, treeDummy.matrix);
+
+  treeDummy.position.set(x, groundY + scale * 2.45, z);
+  treeDummy.scale.set(scale, scale * (0.85 + hash2(i, 6) * 0.3), scale);
+  treeDummy.updateMatrix();
+  treeLowerCrown.setMatrixAt(i, treeDummy.matrix);
+  instanceColor.setHSL(0.27 + hash2(i, 7) * 0.06, 0.42 + hash2(i, 9) * 0.2, 0.22 + hash2(i, 10) * 0.14);
+  treeLowerCrown.setColorAt(i, instanceColor);
+
+  treeDummy.position.set(x, groundY + scale * 4.25, z);
+  treeDummy.scale.set(scale * 0.76, scale * (0.82 + hash2(i, 11) * 0.28), scale * 0.76);
+  treeDummy.updateMatrix();
+  treeUpperCrown.setMatrixAt(i, treeDummy.matrix);
+  instanceColor.offsetHSL(0.015, 0, 0.06);
+  treeUpperCrown.setColorAt(i, instanceColor);
 }
+treeTrunks.instanceMatrix.needsUpdate = true;
+treeLowerCrown.instanceMatrix.needsUpdate = true;
+treeUpperCrown.instanceMatrix.needsUpdate = true;
+scene.add(treeTrunks, treeLowerCrown, treeUpperCrown);
+
+const rockCount = 220;
+const rocks = new THREE.InstancedMesh(
+  new THREE.IcosahedronGeometry(1, 1),
+  new THREE.MeshStandardMaterial({ color: 0x8c8b7c, roughness: 0.95, flatShading: true }),
+  rockCount
+);
+rocks.castShadow = true;
+rocks.receiveShadow = true;
+const rockDummy = new THREE.Object3D();
+for (let i = 0; i < rockCount; i++) {
+  const sample = trackSamples[Math.floor(hash2(i, 21) * SEGMENTS) % SEGMENTS];
+  const sideSign = hash2(i, 22) > 0.5 ? 1 : -1;
+  let offset = 13 + hash2(i, 23) * 34;
+  if (sideSign > 0 && offset > 16 && offset < 27) offset = 29 + hash2(i, 24) * 18;
+  const x = sample.p.x + sample.side.x * sideSign * offset;
+  const z = sample.p.z + sample.side.z * sideSign * offset;
+  const size = 0.28 + hash2(i, 25) * 1.15;
+  rockDummy.position.set(x, terrainHeight(x, z) + size * 0.42, z);
+  rockDummy.rotation.set(hash2(i, 26) * 0.3, hash2(i, 27) * Math.PI * 2, hash2(i, 28) * 0.3);
+  rockDummy.scale.set(size * (0.8 + hash2(i, 29) * 0.7), size * (0.55 + hash2(i, 30) * 0.55), size);
+  rockDummy.updateMatrix();
+  rocks.setMatrixAt(i, rockDummy.matrix);
+  instanceColor.setHSL(0.14, 0.08 + hash2(i, 31) * 0.12, 0.36 + hash2(i, 32) * 0.2);
+  rocks.setColorAt(i, instanceColor);
+}
+rocks.instanceMatrix.needsUpdate = true;
+scene.add(rocks);
+
+function createGrassTuftGeometry() {
+  const geometry = new THREE.BufferGeometry();
+  const positions = [];
+  const indices = [];
+  const bladeCount = 5;
+  for (let i = 0; i < bladeCount; i++) {
+    const angle = (i / bladeCount) * Math.PI;
+    const dx = Math.cos(angle) * 0.16;
+    const dz = Math.sin(angle) * 0.16;
+    const base = positions.length / 3;
+    positions.push(-dx, 0, -dz, dx, 0, dz, dx * 0.18, 1, dz * 0.18);
+    indices.push(base, base + 1, base + 2);
+  }
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+const grassCount = 1800;
+const grassTufts = new THREE.InstancedMesh(
+  createGrassTuftGeometry(),
+  new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, side: THREE.DoubleSide }),
+  grassCount
+);
+grassTufts.receiveShadow = true;
+const grassDummy = new THREE.Object3D();
+for (let i = 0; i < grassCount; i++) {
+  const sample = trackSamples[Math.floor(hash2(i, 41) * SEGMENTS) % SEGMENTS];
+  const sideSign = hash2(i, 42) > 0.5 ? 1 : -1;
+  let offset = 12.2 + hash2(i, 43) * 36;
+  if (sideSign > 0 && offset > 16 && offset < 27) offset = 28 + hash2(i, 44) * 20;
+  const x = sample.p.x + sample.side.x * sideSign * offset;
+  const z = sample.p.z + sample.side.z * sideSign * offset;
+  const height = 0.22 + hash2(i, 45) * 0.55;
+  grassDummy.position.set(x, terrainHeight(x, z) - 0.035, z);
+  grassDummy.rotation.set(0, hash2(i, 46) * Math.PI * 2, 0);
+  grassDummy.scale.set(height * 0.55, height, height * 0.55);
+  grassDummy.updateMatrix();
+  grassTufts.setMatrixAt(i, grassDummy.matrix);
+  instanceColor.setHSL(0.25 + hash2(i, 47) * 0.08, 0.48 + hash2(i, 48) * 0.28, 0.28 + hash2(i, 49) * 0.2);
+  grassTufts.setColorAt(i, instanceColor);
+}
+grassTufts.instanceMatrix.needsUpdate = true;
+scene.add(grassTufts);
 
 // Trackside lamps
 for (let i = 0; i < 36; i += 2) {
@@ -1399,7 +1515,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=rounded-car-models-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=instanced-scenery-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
