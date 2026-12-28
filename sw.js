@@ -1,13 +1,13 @@
-const CACHE_NAME = 'habib-racing-pwa-v1';
+const CACHE_NAME = 'habib-racing-pwa-terrain-v1';
 const APP_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon.svg',
-  './game.js?v=habib-pwa-1',
+  './game.js?v=terrain-pwa-1',
   './vendor/three.module.js',
   './vendor/glb-loader.js',
-  './assets/bmw-m8-competition-2022-gray.glb?v=habib-pwa-1'
+  './assets/bmw-m8-competition-2022-gray.glb?v=terrain-pwa-1'
 ];
 
 self.addEventListener('install', event => {

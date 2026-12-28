@@ -218,12 +218,6 @@ const glassMat = mat(0x0c2436, 0.12, 0.45);
 const yellowMat = mat(0xffc64b, 0.4, 0.1);
 const redMat = mat(0xe34a3d, 0.5);
 
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), grassMat);
-ground.rotation.x = -Math.PI / 2;
-ground.position.y = -0.05;
-ground.receiveShadow = true;
-scene.add(ground);
-
 // --- Track Curve ---
 const anchors = [
   [0, 0, 43], [17, 0, 43], [30, 0, 37], [36, 0, 25], [34, 0, 13], [25, 0, 5], [12, 0, 3],
@@ -254,6 +248,127 @@ function frame(t) {
   const side = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
   return { p, tan, side };
 }
+
+// --- Procedural relief ---
+function smoothStep(a, b, value) {
+  const t = THREE.MathUtils.clamp((value - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function hash2(x, z) {
+  const value = Math.sin(x * 127.1 + z * 311.7 + 53.7) * 43758.5453123;
+  return value - Math.floor(value);
+}
+
+function valueNoise(x, z) {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+  const a = hash2(ix, iz);
+  const b = hash2(ix + 1, iz);
+  const c = hash2(ix, iz + 1);
+  const d = hash2(ix + 1, iz + 1);
+  return THREE.MathUtils.lerp(
+    THREE.MathUtils.lerp(a, b, ux),
+    THREE.MathUtils.lerp(c, d, ux),
+    uz
+  );
+}
+
+function fbm(x, z) {
+  let height = 0;
+  let amplitude = 1;
+  let frequency = 1;
+  let normalizer = 0;
+  for (let octave = 0; octave < 5; octave++) {
+    height += valueNoise(x * frequency, z * frequency) * amplitude;
+    normalizer += amplitude;
+    amplitude *= 0.48;
+    frequency *= 2.05;
+  }
+  return height / normalizer;
+}
+
+function distanceToTrack(x, z) {
+  let nearest = Infinity;
+  for (let i = 0; i < trackSamples.length; i += 2) {
+    const p = trackSamples[i].p;
+    const dx = x - p.x;
+    const dz = z - p.z;
+    nearest = Math.min(nearest, dx * dx + dz * dz);
+  }
+  return Math.sqrt(nearest);
+}
+
+function terrainHeight(x, z) {
+  const broad = fbm(x * 0.018 + 19.3, z * 0.018 - 7.1);
+  const detail = fbm(x * 0.065 - 4.0, z * 0.065 + 11.0);
+  const ridgeNoise = valueNoise(x * 0.009 + 31, z * 0.009 - 17);
+  const ridges = Math.pow(Math.max(0, ridgeNoise * 1.25 - 0.42), 1.45);
+  let height = (broad - 0.5) * 8.2 + (detail - 0.5) * 2.2 + ridges * 7.5;
+  height *= smoothStep(11, 34, distanceToTrack(x, z));
+  return Math.max(-1.2, height);
+}
+
+function buildProceduralTerrain() {
+  const size = 420;
+  const divisions = 140;
+  const positions = [];
+  const uv = [];
+  const colors = [];
+  const indices = [];
+  const step = size / divisions;
+
+  for (let iz = 0; iz <= divisions; iz++) {
+    for (let ix = 0; ix <= divisions; ix++) {
+      const x = -size / 2 + ix * step;
+      const z = -size / 2 + iz * step;
+      const y = terrainHeight(x, z);
+      positions.push(x, y - 0.05, z);
+      uv.push(ix / divisions * 42, iz / divisions * 42);
+
+      const elevation = THREE.MathUtils.clamp((y + 1.2) / 11, 0, 1);
+      const low = new THREE.Color(0x4a7848);
+      const high = new THREE.Color(0x777c65);
+      const rock = new THREE.Color(0x8d8978);
+      const color = elevation > 0.62
+        ? low.clone().lerp(rock, smoothStep(0.62, 1, elevation))
+        : low.clone().lerp(high, elevation * 0.55);
+      colors.push(color.r, color.g, color.b);
+    }
+  }
+
+  for (let iz = 0; iz < divisions; iz++) {
+    for (let ix = 0; ix < divisions; ix++) {
+      const a = iz * (divisions + 1) + ix;
+      const b = a + 1;
+      const c = a + divisions + 1;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+
+  const terrain = new THREE.Mesh(geometry, grassMat.clone());
+  terrain.material.map = createGrassTexture();
+  terrain.material.map.repeat.set(42, 42);
+  terrain.material.vertexColors = true;
+  terrain.receiveShadow = true;
+  terrain.castShadow = true;
+  scene.add(terrain);
+  return terrain;
+}
+
+buildProceduralTerrain();
 
 function buildRibbon(offset, width, y, material, uRepeat = 1, vRepeat = 1) {
   const pos = [];
@@ -388,12 +503,13 @@ for (let i = 0; i < 88; i++) {
   const { p, side } = frame(t);
   const sgn = i % 2 ? 1 : -1;
   const c = p.clone().addScaledVector(side, sgn * (15 + (i % 4) * 2.8));
+  const groundHeight = terrainHeight(c.x, c.z);
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 2.2, 6), trunkMat);
-  trunk.position.set(c.x, 1.0, c.z);
+  trunk.position.set(c.x, groundHeight + 1.0, c.z);
   trunk.castShadow = true;
   scene.add(trunk);
   const crown = new THREE.Mesh(new THREE.ConeGeometry(1.8 + (i % 3) * 0.2, 4.4 + (i % 2) * 0.6, 7), leafMats[i % 3]);
-  crown.position.set(c.x, 3.8, c.z);
+  crown.position.set(c.x, groundHeight + 3.8, c.z);
   crown.castShadow = true;
   scene.add(crown);
 }
@@ -403,6 +519,7 @@ for (let i = 0; i < 36; i += 2) {
   const { p, side, tan } = frame(i / 36);
   const c = p.clone().addScaledVector(side, BARRIER_OFFSET + 1.3);
   const lampGroup = new THREE.Group();
+  const groundHeight = terrainHeight(c.x, c.z);
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 4.4, 8), darkMat);
   pole.position.y = 2.2;
   lampGroup.add(pole);
@@ -412,7 +529,7 @@ for (let i = 0; i < 36; i += 2) {
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.55), yellowMat);
   head.position.set(0, 4.3, -1.0);
   lampGroup.add(head);
-  lampGroup.position.set(c.x, 0, c.z);
+  lampGroup.position.set(c.x, groundHeight, c.z);
   lampGroup.rotation.y = Math.atan2(side.x, side.z);
   scene.add(lampGroup);
 }
@@ -817,7 +934,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=habib-pwa-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=terrain-pwa-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
