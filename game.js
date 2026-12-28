@@ -790,25 +790,6 @@ for (let i = 0; i < 36; i += 2) {
   scene.add(g);
 }
 
-// Ramp placed cleanly on a straight section
-const rampT = 0.285;
-{
-  const { p, tan } = frame(rampT);
-  const ramp = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(ROAD_W * 0.68, 0.68, 7.2), mat(0x182b3a, 0.5, 0.3));
-  body.position.y = 0.28;
-  body.castShadow = true;
-  ramp.add(body);
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(ROAD_W * 0.64, 0.12, 7.0), mat(0x19b9d1, 0.3, 0.2));
-  deck.position.set(0, 0.68, 0.1);
-  deck.rotation.x = -0.14;
-  ramp.add(deck);
-  ramp.position.set(p.x, 0.02, p.z);
-  ramp.rotation.y = Math.atan2(tan.x, tan.z);
-  scene.add(ramp);
-}
-
-
 // --- Impact Sparks & Tire/Impact Marks ---
 const SPARK_COUNT = 36;
 const sparkGeo = new THREE.BoxGeometry(0.12, 0.12, 0.35);
@@ -1234,7 +1215,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=gpu-atmosphere-pwa-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=no-ramp-pwa-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
@@ -1670,15 +1651,6 @@ function update(dt) {
     prevT = nowT;
     trackT = nowT;
 
-    // Jump ramp physics (gravity-driven, no air-timer freeze)
-    const GROUND_Y = 0.05;
-    const rampFrame = frame(rampT);
-    const rampDist = Math.hypot(player.position.x - rampFrame.p.x, player.position.z - rampFrame.p.z);
-    if (rampDist < 3.6 && speed > 10 && air <= 0 && player.position.y <= GROUND_Y + 0.08) {
-      air = 1;
-      vertical = 9.6;
-      player.position.y = GROUND_Y + 0.09;
-    }
     if (air > 0 || player.position.y > GROUND_Y) {
       vertical -= 24 * dt;
       player.position.y += vertical * dt;
