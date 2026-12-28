@@ -817,7 +817,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=5b9662d') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
