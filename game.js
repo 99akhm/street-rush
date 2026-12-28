@@ -147,7 +147,11 @@ const compositeMaterial = new THREE.ShaderMaterial({
     tScene: { value: sceneTarget.texture },
     tBloom: { value: bloomTarget.texture },
     tGodRays: { value: bloomBlurTarget.texture },
-    uStrength: { value: 0.72 }
+    uStrength: { value: 0.72 },
+    uExposure: { value: 1.025 },
+    uContrast: { value: 1.08 },
+    uSaturation: { value: 1.06 },
+    uAspect: { value: innerWidth / innerHeight }
   },
   vertexShader: postVertexShader,
   fragmentShader: `
@@ -155,12 +159,30 @@ const compositeMaterial = new THREE.ShaderMaterial({
     uniform sampler2D tBloom;
     uniform sampler2D tGodRays;
     uniform float uStrength;
+    uniform float uExposure;
+    uniform float uContrast;
+    uniform float uSaturation;
+    uniform float uAspect;
     varying vec2 vUv;
     void main() {
       vec3 sceneColor = texture2D(tScene, vUv).rgb;
       vec3 bloomColor = texture2D(tBloom, vUv).rgb;
       vec3 godRays = texture2D(tGodRays, vUv).rgb;
-      gl_FragColor = vec4(sceneColor + bloomColor * uStrength + godRays, 1.0);
+      vec3 color = (sceneColor + bloomColor * uStrength + godRays) * uExposure;
+      color = (color - vec3(0.18)) * uContrast + vec3(0.18);
+
+      float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      color = mix(vec3(luminance), color, uSaturation);
+      float shadows = 1.0 - smoothstep(0.035, 0.42, luminance);
+      float highlights = smoothstep(0.48, 0.94, luminance);
+      color += vec3(-0.008, 0.002, 0.016) * shadows;
+      color += vec3(0.018, 0.007, -0.012) * highlights;
+
+      vec2 centeredUv = (vUv - 0.5) * vec2(uAspect, 1.0);
+      float edgeFade = smoothstep(0.52, 1.16, length(centeredUv) * 1.55);
+      color *= 1.0 - edgeFade * 0.18;
+
+      gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
       #include <colorspace_fragment>
     }
   `,
@@ -178,6 +200,7 @@ function resizeBloomTargets() {
   sceneTarget.setSize(width, height);
   bloomTarget.setSize(bloomWidth, bloomHeight);
   bloomBlurTarget.setSize(bloomWidth, bloomHeight);
+  compositeMaterial.uniforms.uAspect.value = width / height;
   blurMaterial.uniforms.uTexelSize.value.set(1 / bloomWidth, 1 / bloomHeight);
 }
 
@@ -1824,7 +1847,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=volumetric-rays-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=cinematic-grade-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
