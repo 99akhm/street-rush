@@ -5,6 +5,7 @@ import { loadGLB } from './vendor/glb-loader.js';
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x8ec1de);
 scene.fog = new THREE.Fog(0x8ec1de, 120, 310);
+const GROUND_Y = 0.05;
 
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 450);
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -975,11 +976,20 @@ function makeCar(color, style = 'sport', model = null) {
     return root;
   }
 
-  const paint = mat(color, 0.22, 0.65);
+  const paint = new THREE.MeshPhysicalMaterial({
+    color,
+    roughness: 0.23,
+    metalness: 0.58,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.16
+  });
   const tire = mat(0x0b0f14, 0.94);
   const rim = mat(0xbac7d2, 0.2, 0.85);
   const headLamp = mat(0xe6f9ff, 0.15, 0.1, { emissive: 0x80d8ff, emissiveIntensity: 0.6 });
   const tailLamp = mat(0xff2a2a, 0.2, 0.1, { emissive: 0xd91a1a, emissiveIntensity: 0.8 });
+  const trim = mat(0x10151a, 0.34, 0.3);
+  const chrome = mat(0xbac7d2, 0.24, 0.82);
+  const brake = mat(0x7b2520, 0.45, 0.25);
 
   const box = (parent, w, h, d, x, y, z, m, shadow = true) => {
     const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -989,35 +999,209 @@ function makeCar(color, style = 'sport', model = null) {
     return o;
   };
 
-  const widths = style === 'wide' ? [2.18, 2.02, 1.66, 1.38] : style === 'race' ? [1.82, 1.68, 1.38, 1.16] : [1.94, 1.8, 1.48, 1.24];
-  box(bodyPivot, widths[0], style === 'race' ? 0.38 : 0.46, style === 'race' ? 4.3 : 4.15, 0, 0.52, 0, paint);
-  box(bodyPivot, widths[1], style === 'wide' ? 0.26 : 0.2, 1.38, 0, 0.76, 1.22, paint);
-  box(bodyPivot, widths[2], style === 'race' ? 0.52 : 0.62, style === 'wide' ? 2.05 : 1.85, 0, 1.0, -0.22, glassMat);
-  box(bodyPivot, widths[3], style === 'wide' ? 0.18 : 0.12, style === 'race' ? 1.28 : 1.12, 0, 1.35, -0.22, paint);
-  box(bodyPivot, widths[0] - 0.02, style === 'race' ? 0.24 : 0.16, 0.5, 0, 0.56, -1.96, darkMat);
-  box(bodyPivot, widths[0] + 0.24, 0.12, 0.46, 0, style === 'race' ? 1.16 : 1.06, -2.02, darkMat);
-  // Spoiler uprights
-  box(bodyPivot, 0.1, 0.42, 0.24, -0.68, 0.86, -1.95, darkMat);
-  box(bodyPivot, 0.1, 0.42, 0.24, 0.68, 0.86, -1.95, darkMat);
+  const makePanel = (vertices, material) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices.flatMap(v => v.toArray()), 3));
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.material.side = THREE.DoubleSide;
+    mesh.castShadow = true;
+    bodyPivot.add(mesh);
+    return mesh;
+  };
 
-  // Lights
-  for (const x of [-0.64, 0.64]) {
-    box(bodyPivot, 0.44, 0.11, 0.08, x, 0.71, 2.06, headLamp, false);
-    box(bodyPivot, 0.42, 0.1, 0.08, x, 0.67, -2.08, tailLamp, false);
+  const addBeam = (start, end, radius, material) => {
+    const direction = end.clone().sub(start);
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.82, radius, direction.length(), 8), material);
+    mesh.position.copy(start).add(end).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    mesh.castShadow = true;
+    bodyPivot.add(mesh);
+  };
+
+  const widthScale = style === 'wide' ? 1.08 : style === 'race' ? 1.02 : 1;
+  const lengthScale = style === 'race' ? 1.025 : 1;
+  const stations = [
+    [2.14, 0.28, 0.53, 0.14], [2.00, 0.58, 0.56, 0.23],
+    [1.68, 0.82, 0.58, 0.30], [1.22, 0.93, 0.59, 0.34],
+    [0.55, 0.96, 0.59, 0.34], [-0.45, 0.95, 0.58, 0.32],
+    [-1.22, 0.91, 0.57, 0.30], [-1.75, 0.79, 0.55, 0.26],
+    [-2.03, 0.53, 0.53, 0.19], [-2.13, 0.20, 0.52, 0.11]
+  ];
+  const ringSegments = 16;
+  const positions = [];
+  const indices = [];
+  for (const [z, halfWidth, centerY, halfHeight] of stations) {
+    for (let i = 0; i < ringSegments; i++) {
+      const angle = (i / ringSegments) * Math.PI * 2;
+      const x = Math.cos(angle);
+      const y = Math.sin(angle);
+      positions.push(
+        x * halfWidth * widthScale,
+        centerY + Math.sign(y) * Math.pow(Math.abs(y), 0.72) * halfHeight,
+        z * lengthScale
+      );
+    }
   }
+  for (let station = 0; station < stations.length - 1; station++) {
+    for (let i = 0; i < ringSegments; i++) {
+      const a = station * ringSegments + i;
+      const b = station * ringSegments + (i + 1) % ringSegments;
+      const c = (station + 1) * ringSegments + i;
+      const d = (station + 1) * ringSegments + (i + 1) % ringSegments;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  const bodyGeometry = new THREE.BufferGeometry();
+  bodyGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  bodyGeometry.setIndex(indices);
+  bodyGeometry.computeVertexNormals();
+  const body = new THREE.Mesh(bodyGeometry, paint);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  bodyPivot.add(body);
+
+  const windshield = new THREE.MeshPhysicalMaterial({
+    color: 0x172b3a,
+    roughness: 0.12,
+    metalness: 0.26,
+    clearcoat: 1,
+    clearcoatRoughness: 0.08
+  });
+  const roofFront = 0.24;
+  const roofRear = -0.66;
+  const roofY = 1.47;
+  const roofHalfWidth = 0.65 * widthScale;
+  const sideX = 0.79 * widthScale;
+  const sillY = 0.88;
+
+  makePanel([
+    new THREE.Vector3(-sideX, sillY, 0.88),
+    new THREE.Vector3(sideX, sillY, 0.88),
+    new THREE.Vector3(roofHalfWidth, roofY, roofFront),
+    new THREE.Vector3(-roofHalfWidth, roofY, roofFront)
+  ], windshield);
+  makePanel([
+    new THREE.Vector3(sideX, sillY, -1.08),
+    new THREE.Vector3(-sideX, sillY, -1.08),
+    new THREE.Vector3(-roofHalfWidth, roofY, roofRear),
+    new THREE.Vector3(roofHalfWidth, roofY, roofRear)
+  ], windshield);
+
+  const cabinSide = 0.755 * widthScale;
+  for (const side of [-1, 1]) {
+    const x = side * cabinSide;
+    makePanel([
+      new THREE.Vector3(x, 0.91, 0.68),
+      new THREE.Vector3(x, 0.91, -0.06),
+      new THREE.Vector3(side * roofHalfWidth, 1.405, -0.16),
+      new THREE.Vector3(side * roofHalfWidth, 1.405, 0.18)
+    ], windshield);
+    makePanel([
+      new THREE.Vector3(x, 0.91, -0.18),
+      new THREE.Vector3(x, 0.91, -0.98),
+      new THREE.Vector3(side * roofHalfWidth, 1.405, -0.72),
+      new THREE.Vector3(side * roofHalfWidth, 1.405, -0.43)
+    ], windshield);
+
+    addBeam(
+      new THREE.Vector3(side * sideX, sillY, 0.89),
+      new THREE.Vector3(side * roofHalfWidth, roofY, roofFront),
+      0.055,
+      paint
+    );
+    addBeam(
+      new THREE.Vector3(side * roofHalfWidth, roofY, roofRear),
+      new THREE.Vector3(side * sideX, sillY, -1.08),
+      0.065,
+      paint
+    );
+    addBeam(
+      new THREE.Vector3(side * sideX, sillY, -0.2),
+      new THREE.Vector3(side * roofHalfWidth, roofY, -0.2),
+      0.045,
+      paint
+    );
+  }
+  makePanel([
+    new THREE.Vector3(-roofHalfWidth, roofY + 0.025, roofFront),
+    new THREE.Vector3(roofHalfWidth, roofY + 0.025, roofFront),
+    new THREE.Vector3(roofHalfWidth, roofY + 0.025, roofRear),
+    new THREE.Vector3(-roofHalfWidth, roofY + 0.025, roofRear)
+  ], paint);
+
+  // Refined front fascia, split grille, and narrow LED headlamps.
+  box(bodyPivot, 0.60, 0.24, 0.035, -0.34, 0.53, 2.025, trim, false);
+  box(bodyPivot, 0.60, 0.24, 0.035, 0.34, 0.53, 2.025, trim, false);
+  for (const x of [-0.34, 0.34]) {
+    for (let i = 0; i < 4; i++) box(bodyPivot, 0.018, 0.19, 0.018, x + (i - 1.5) * 0.105, 0.53, 2.05, chrome, false);
+    box(bodyPivot, 0.48, 0.105, 0.045, x * 1.72, 0.78, 1.94, trim, false);
+    box(bodyPivot, 0.39, 0.035, 0.052, x * 1.72, 0.79, 1.97, headLamp, false);
+    box(bodyPivot, 0.48, 0.10, 0.045, x * 1.72, 0.76, -2.005, tailLamp, false);
+    box(bodyPivot, 0.36, 0.024, 0.05, x * 1.72, 0.76, -2.035, headLamp, false);
+  }
+  box(bodyPivot, 1.75, 0.12, 0.18, 0, 0.32, 2.025, trim);
+  box(bodyPivot, 1.8, 0.11, 0.16, 0, 0.30, -1.99, trim);
+
+  // Door cuts, handles, rocker trim, mirrors, and a restrained rear lip.
+  const doorLineMaterial = new THREE.LineBasicMaterial({ color: 0x15191d, transparent: true, opacity: 0.8 });
+  for (const side of [-1, 1]) {
+    const x = side * (0.94 * widthScale);
+    const seam = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(x, 0.79, 0.55),
+      new THREE.Vector3(x, 0.43, 0.50),
+      new THREE.Vector3(x, 0.34, -0.28),
+      new THREE.Vector3(x * 0.94, 0.37, -0.92)
+    ]);
+    bodyPivot.add(new THREE.Line(seam, doorLineMaterial));
+    box(bodyPivot, 0.16, 0.035, 0.025, side * 0.94 * widthScale, 0.78, 0.12, chrome, false);
+    box(bodyPivot, 0.12, 0.16, 0.48, side * 0.89 * widthScale, 0.34, -0.18, trim);
+
+    const mirror = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 10), paint);
+    mirror.scale.set(1.25, 0.72, 1);
+    mirror.position.set(side * 0.94 * widthScale, 1.01, 0.58);
+    mirror.castShadow = true;
+    bodyPivot.add(mirror);
+    box(bodyPivot, 0.08, 0.07, 0.19, side * 0.91 * widthScale, 0.94, 0.62, trim, false);
+  }
+  box(bodyPivot, 1.22, 0.09, 0.15, 0, 0.77, -2.025, paint, false);
 
   // Wheels
   const wheels = [];
-  for (const x of [-0.98, 0.98]) {
-    for (const z of [-1.28, 1.28]) {
+  for (const x of [-0.98 * widthScale, 0.98 * widthScale]) {
+    for (const z of [-1.28 * lengthScale, 1.28 * lengthScale]) {
       const pivot = new THREE.Group();
       pivot.position.set(x, 0.39, z);
-      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.28, 18), tire);
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.32, 32), tire);
       w.rotation.z = Math.PI / 2;
       w.castShadow = true;
-      const h = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.3, 12), rim);
-      h.rotation.z = Math.PI / 2;
-      pivot.add(w, h);
+      pivot.add(w);
+      for (const face of [-1, 1]) {
+        const faceX = face * 0.17;
+        const rotor = new THREE.Mesh(new THREE.CylinderGeometry(0.265, 0.265, 0.025, 32), chrome);
+        rotor.rotation.z = Math.PI / 2;
+        rotor.position.x = faceX * 0.72;
+        pivot.add(rotor);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.035, 8, 32), rim);
+        ring.rotation.y = Math.PI / 2;
+        ring.position.x = faceX;
+        pivot.add(ring);
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.055, 16), chrome);
+        hub.rotation.z = Math.PI / 2;
+        hub.position.x = faceX * 1.08;
+        pivot.add(hub);
+        for (let spokeIndex = 0; spokeIndex < 10; spokeIndex++) {
+          const angle = spokeIndex * Math.PI / 5;
+          const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.245, 0.045), rim);
+          spoke.position.set(faceX, Math.sin(angle) * 0.135, Math.cos(angle) * 0.135);
+          spoke.rotation.x = angle;
+          pivot.add(spoke);
+        }
+        const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.11), brake);
+        caliper.position.set(faceX * 0.8, 0.18, 0.12);
+        pivot.add(caliper);
+      }
       root.add(pivot);
       wheels.push({ pivot, front: z > 0, mesh: w });
     }
@@ -1215,7 +1399,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=no-ramp-pwa-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=rounded-car-models-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
