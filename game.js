@@ -103,22 +103,64 @@ const blurMaterial = new THREE.ShaderMaterial({
   toneMapped: false
 });
 
+const godRayMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    tInput: { value: sceneTarget.texture },
+    uSunUv: { value: new THREE.Vector2(0.75, 0.75) },
+    uIntensity: { value: 0 }
+  },
+  vertexShader: postVertexShader,
+  fragmentShader: `
+    uniform sampler2D tInput;
+    uniform vec2 uSunUv;
+    uniform float uIntensity;
+    varying vec2 vUv;
+    void main() {
+      vec2 rayStep = (vUv - uSunUv) * (0.92 / 24.0);
+      vec2 sampleUv = vUv;
+      float transmittance = 1.0;
+      float scattering = 0.0;
+
+      for (int i = 0; i < 24; i++) {
+        sampleUv -= rayStep;
+        vec3 sampleColor = texture2D(tInput, sampleUv).rgb;
+        float luminance = dot(sampleColor, vec3(0.2126, 0.7152, 0.0722));
+        float occlusion = 1.0 - smoothstep(0.08, 0.52, luminance);
+        transmittance *= 1.0 - occlusion * 0.11;
+        scattering += transmittance;
+      }
+
+      float sunFalloff = 1.0 - smoothstep(0.08, 1.35, distance(vUv, uSunUv));
+      float rayMask = scattering / 24.0;
+      vec3 warmLight = vec3(1.0, 0.79, 0.54);
+      vec3 rays = warmLight * rayMask * sunFalloff * uIntensity;
+      gl_FragColor = vec4(rays, 1.0);
+    }
+  `,
+  depthTest: false,
+  depthWrite: false,
+  toneMapped: false
+});
+
 const compositeMaterial = new THREE.ShaderMaterial({
   uniforms: {
     tScene: { value: sceneTarget.texture },
     tBloom: { value: bloomTarget.texture },
+    tGodRays: { value: bloomBlurTarget.texture },
     uStrength: { value: 0.72 }
   },
   vertexShader: postVertexShader,
   fragmentShader: `
     uniform sampler2D tScene;
     uniform sampler2D tBloom;
+    uniform sampler2D tGodRays;
     uniform float uStrength;
     varying vec2 vUv;
     void main() {
       vec3 sceneColor = texture2D(tScene, vUv).rgb;
       vec3 bloomColor = texture2D(tBloom, vUv).rgb;
-      gl_FragColor = vec4(sceneColor + bloomColor * uStrength, 1.0);
+      vec3 godRays = texture2D(tGodRays, vUv).rgb;
+      gl_FragColor = vec4(sceneColor + bloomColor * uStrength + godRays, 1.0);
       #include <colorspace_fragment>
     }
   `,
@@ -140,6 +182,19 @@ function resizeBloomTargets() {
 }
 
 function renderWithBloom() {
+  camera.updateMatrixWorld();
+  const sunScreenPosition = sun.position.clone().normalize().multiplyScalar(180).add(camera.position).project(camera);
+  const sunOnScreen =
+    sunScreenPosition.z > -1 &&
+    sunScreenPosition.z < 1 &&
+    Math.abs(sunScreenPosition.x) < 1.15 &&
+    Math.abs(sunScreenPosition.y) < 1.15;
+  godRayMaterial.uniforms.uSunUv.value.set(
+    sunScreenPosition.x * 0.5 + 0.5,
+    sunScreenPosition.y * 0.5 + 0.5
+  );
+  godRayMaterial.uniforms.uIntensity.value = sunOnScreen ? 0.16 : 0;
+
   renderer.setRenderTarget(sceneTarget);
   renderer.clear();
   renderer.render(scene, camera);
@@ -159,9 +214,15 @@ function renderWithBloom() {
   blurMaterial.uniforms.uDirection.value.set(0, 1);
   renderer.render(postScene, postCamera);
 
+  renderer.setRenderTarget(bloomBlurTarget);
+  godRayMaterial.uniforms.tInput.value = sceneTarget.texture;
+  postQuad.material = godRayMaterial;
+  renderer.render(postScene, postCamera);
+
   renderer.setRenderTarget(null);
   renderer.clear();
   compositeMaterial.uniforms.tBloom.value = bloomTarget.texture;
+  compositeMaterial.uniforms.tGodRays.value = bloomBlurTarget.texture;
   postQuad.material = compositeMaterial;
   renderer.render(postScene, postCamera);
 }
@@ -296,9 +357,10 @@ const atmosphereMaterial = new THREE.ShaderMaterial({
       vec3 color = mix(horizonColor, zenithColor, smoothstep(0.0, 0.78, zenith));
 
       float sunCos = dot(direction, uSunDirection);
+      float sunDisk = pow(max(sunCos, 0.0), 420.0) * 4.0;
       float mie = pow(max(sunCos, 0.0), 38.0) * 0.58;
       float rayleigh = pow(max(sunCos, 0.0), 3.0) * uRayleighStrength;
-      color += uSunColor * (mie + rayleigh * 0.12);
+      color += uSunColor * (sunDisk + mie + rayleigh * 0.12);
 
       float opticalDepth = pow(1.0 - zenith, 3.2);
       color = mix(color, uHazeColor, opticalDepth * 0.22);
@@ -1762,7 +1824,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=emissive-bloom-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=volumetric-rays-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
