@@ -204,6 +204,27 @@ function createGrassTexture() {
   return tex;
 }
 
+function createRockTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#777764';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 9000; i++) {
+    const x = Math.random() * 256;
+    const y = Math.random() * 256;
+    const shade = 95 + Math.floor(Math.random() * 70);
+    ctx.fillStyle = `rgba(${shade},${shade - 4},${shade - 14},0.42)`;
+    ctx.fillRect(x, y, 1 + Math.random() * 3, 1 + Math.random() * 3);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 const grassMat = new THREE.MeshStandardMaterial({ map: createGrassTexture(), roughness: 0.96 });
 const asphaltTex = createAsphaltTexture();
 const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.88, metalness: 0.04 });
@@ -358,10 +379,64 @@ function buildProceduralTerrain() {
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
 
-  const terrain = new THREE.Mesh(geometry, grassMat.clone());
-  terrain.material.map = createGrassTexture();
-  terrain.material.map.repeat.set(42, 42);
-  terrain.material.vertexColors = true;
+  const terrainMaterial = grassMat.clone();
+  terrainMaterial.map = createGrassTexture();
+  terrainMaterial.map.repeat.set(42, 42);
+  terrainMaterial.vertexColors = true;
+  const rockTexture = createRockTexture();
+  terrainMaterial.onBeforeCompile = shader => {
+    shader.uniforms.uTriplanarRock = { value: rockTexture };
+
+    shader.vertexShader = `
+      varying vec3 vTriplanarWorldPosition;
+      varying vec3 vTriplanarWorldNormal;
+      ${shader.vertexShader}
+    `.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      vTriplanarWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      vTriplanarWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+    );
+
+    shader.fragmentShader = `
+      varying vec3 vTriplanarWorldPosition;
+      varying vec3 vTriplanarWorldNormal;
+      uniform sampler2D uTriplanarRock;
+      ${shader.fragmentShader}
+    `.replace(
+      '#include <map_fragment>',
+      `#ifdef USE_MAP
+        vec3 triplanarWeights = abs(normalize(vTriplanarWorldNormal));
+        triplanarWeights = pow(triplanarWeights, vec3(4.0));
+        triplanarWeights /= max(triplanarWeights.x + triplanarWeights.y + triplanarWeights.z, 0.0001);
+
+        vec2 triplanarUvX = vTriplanarWorldPosition.zy * 0.105;
+        vec2 triplanarUvY = vTriplanarWorldPosition.xz * 0.105;
+        vec2 triplanarUvZ = vTriplanarWorldPosition.xy * 0.105;
+
+        vec4 grassX = texture2D(map, triplanarUvX);
+        vec4 grassY = texture2D(map, triplanarUvY);
+        vec4 grassZ = texture2D(map, triplanarUvZ);
+        vec4 grass = grassX * triplanarWeights.x
+                   + grassY * triplanarWeights.y
+                   + grassZ * triplanarWeights.z;
+
+        vec4 rockX = texture2D(uTriplanarRock, triplanarUvX);
+        vec4 rockY = texture2D(uTriplanarRock, triplanarUvY);
+        vec4 rockZ = texture2D(uTriplanarRock, triplanarUvZ);
+        vec4 rock = rockX * triplanarWeights.x
+                  + rockY * triplanarWeights.y
+                  + rockZ * triplanarWeights.z;
+
+        float slopeMix = smoothstep(0.42, 0.78, 1.0 - vTriplanarWorldNormal.y);
+        float heightMix = smoothstep(4.0, 8.5, vTriplanarWorldPosition.y);
+        vec4 surface = mix(grass, rock, max(slopeMix, heightMix * 0.85));
+        diffuseColor *= surface;
+      #endif`
+    );
+  };
+  terrainMaterial.customProgramCacheKey = () => 'triplanar-terrain-v1';
+  const terrain = new THREE.Mesh(geometry, terrainMaterial);
   terrain.receiveShadow = true;
   terrain.castShadow = true;
   scene.add(terrain);
@@ -934,7 +1009,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=terrain-pwa-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=triplanar-pwa-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
