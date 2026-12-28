@@ -276,11 +276,101 @@ function createRockTexture() {
   return tex;
 }
 
-const grassMat = new THREE.MeshStandardMaterial({ map: createGrassTexture(), roughness: 0.96 });
+function createDetailMaps(size, seed, roughnessBase, roughnessVariation, normalStrength) {
+  const heights = new Float32Array(size * size);
+  const roughnessData = new Uint8ClampedArray(size * size * 4);
+  const normalData = new Uint8ClampedArray(size * size * 4);
+  const phases = [0, 1, 2, 3].map(i => (seed * (i + 3) * 17.17) % (Math.PI * 2));
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const index = y * size + x;
+      heights[index] =
+        0.50 +
+        Math.sin(2 * Math.PI * (3 * u + 5 * v) + phases[0]) * 0.17 +
+        Math.sin(2 * Math.PI * (11 * u - 7 * v) + phases[1]) * 0.12 +
+        Math.sin(2 * Math.PI * (29 * u + 31 * v) + phases[2]) * 0.07 +
+        Math.sin(2 * Math.PI * (83 * u - 47 * v) + phases[3]) * 0.035;
+      const roughness = THREE.MathUtils.clamp(
+        roughnessBase + (heights[index] - 0.5) * roughnessVariation * 2,
+        0,
+        1
+      );
+      const value = Math.round(roughness * 255);
+      roughnessData.set([value, value, value, 255], index * 4);
+    }
+  }
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const index = y * size + x;
+      const left = y * size + (x + size - 1) % size;
+      const right = y * size + (x + 1) % size;
+      const up = ((y + size - 1) % size) * size + x;
+      const down = ((y + 1) % size) * size + x;
+      const nx = -(heights[right] - heights[left]) * normalStrength;
+      const ny = -(heights[down] - heights[up]) * normalStrength;
+      const length = Math.hypot(nx, ny, 1);
+      normalData.set([
+        Math.round((nx / length * 0.5 + 0.5) * 255),
+        Math.round((ny / length * 0.5 + 0.5) * 255),
+        Math.round((1 / length * 0.5 + 0.5) * 255),
+        255
+      ], index * 4);
+    }
+  }
+
+  const makeTexture = data => {
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext('2d');
+    const image = context.createImageData(size, size);
+    image.data.set(data);
+    context.putImageData(image, 0, 0);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    return texture;
+  };
+
+  return {
+    normalMap: makeTexture(normalData),
+    roughnessMap: makeTexture(roughnessData)
+  };
+}
+
+const grassDetailMaps = createDetailMaps(256, 2, 0.88, 0.12, 12);
+const grassMat = new THREE.MeshStandardMaterial({
+  map: createGrassTexture(),
+  normalMap: grassDetailMaps.normalMap,
+  normalScale: new THREE.Vector2(0.22, 0.22),
+  roughnessMap: grassDetailMaps.roughnessMap,
+  roughness: 1
+});
 const asphaltTex = createAsphaltTexture();
-const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.88, metalness: 0.04 });
+const asphaltDetailMaps = createDetailMaps(256, 7, 0.76, 0.22, 18);
+const asphaltMat = new THREE.MeshStandardMaterial({
+  map: asphaltTex,
+  normalMap: asphaltDetailMaps.normalMap,
+  normalScale: new THREE.Vector2(0.42, 0.42),
+  roughnessMap: asphaltDetailMaps.roughnessMap,
+  roughness: 1,
+  metalness: 0.025
+});
 const curbTex = createCurbTexture();
-const curbMat = new THREE.MeshStandardMaterial({ map: curbTex, roughness: 0.75 });
+const curbDetailMaps = createDetailMaps(128, 13, 0.68, 0.16, 8);
+const curbMat = new THREE.MeshStandardMaterial({
+  map: curbTex,
+  normalMap: curbDetailMaps.normalMap,
+  normalScale: new THREE.Vector2(0.18, 0.18),
+  roughnessMap: curbDetailMaps.roughnessMap,
+  roughness: 1
+});
+const paintDetailMaps = createDetailMaps(128, 19, 0.42, 0.18, 5);
 const shoulderMat = mat(0x6e7378, 0.95);
 const railWhiteMat = mat(0xe6ebf0, 0.42, 0.35);
 const railPostMat = mat(0x4f5b66, 0.65, 0.5);
@@ -1094,7 +1184,10 @@ function makeCar(color, style = 'sport', model = null) {
 
   const paint = new THREE.MeshPhysicalMaterial({
     color,
-    roughness: 0.23,
+    normalMap: paintDetailMaps.normalMap,
+    normalScale: new THREE.Vector2(0.035, 0.035),
+    roughnessMap: paintDetailMaps.roughnessMap,
+    roughness: 0.66,
     metalness: 0.58,
     clearcoat: 0.9,
     clearcoatRoughness: 0.16
@@ -1147,8 +1240,10 @@ function makeCar(color, style = 'sport', model = null) {
   ];
   const ringSegments = 16;
   const positions = [];
+  const uvs = [];
   const indices = [];
-  for (const [z, halfWidth, centerY, halfHeight] of stations) {
+  for (let stationIndex = 0; stationIndex < stations.length; stationIndex++) {
+    const [z, halfWidth, centerY, halfHeight] = stations[stationIndex];
     for (let i = 0; i < ringSegments; i++) {
       const angle = (i / ringSegments) * Math.PI * 2;
       const x = Math.cos(angle);
@@ -1158,6 +1253,7 @@ function makeCar(color, style = 'sport', model = null) {
         centerY + Math.sign(y) * Math.pow(Math.abs(y), 0.72) * halfHeight,
         z * lengthScale
       );
+      uvs.push(i / ringSegments, stationIndex / (stations.length - 1));
     }
   }
   for (let station = 0; station < stations.length - 1; station++) {
@@ -1171,6 +1267,7 @@ function makeCar(color, style = 'sport', model = null) {
   }
   const bodyGeometry = new THREE.BufferGeometry();
   bodyGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  bodyGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   bodyGeometry.setIndex(indices);
   bodyGeometry.computeVertexNormals();
   const body = new THREE.Mesh(bodyGeometry, paint);
@@ -1515,7 +1612,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=instanced-scenery-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=pbr-materials-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
