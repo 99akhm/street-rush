@@ -731,8 +731,8 @@ const mapCtx = mapCanvas.getContext('2d');
 
 function renderMenu() {
   return `
-      <h1>STREET RUSH</h1>
-      <div class="tag">3D ARCADE RACING · v3.0</div>
+      <h1>ХАБИБ ГОНКИ</h1>
+      <div class="tag">КИНОШНЫЕ 3D-ГОНКИ</div>
       <div class="menu-grid">
         <div class="select-group">
           <span class="select-title">Выбор машины</span>
@@ -817,7 +817,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=5b9662d') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=habib-pwa-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
@@ -879,6 +879,33 @@ $('qualityBtn').addEventListener('click', () => {
   renderer.shadowMap.enabled = highQuality;
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, highQuality ? 1.75 : 1.0));
   renderer.setSize(innerWidth, innerHeight);
+});
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  installPrompt = event;
+  $('installBtn').classList.remove('hidden');
+});
+$('installBtn').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  const prompt = installPrompt;
+  installPrompt = null;
+  $('installBtn').disabled = true;
+  try {
+    await prompt.prompt();
+    const choice = await prompt.userChoice;
+    if (choice.outcome === 'accepted' || choice.outcome === 'dismissed') {
+      $('installBtn').classList.add('hidden');
+    }
+  } catch (error) {
+    console.error('Не удалось установить игру:', error);
+  } finally {
+    $('installBtn').disabled = false;
+  }
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  $('installBtn').classList.add('hidden');
 });
 showOverlay(renderMenu());
 $('restart').addEventListener('click', () => {
