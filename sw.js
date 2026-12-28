@@ -1,13 +1,13 @@
-const CACHE_NAME = 'habib-racing-pwa-pbr-materials-v1';
+const CACHE_NAME = 'habib-racing-pwa-emissive-bloom-v1';
 const APP_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon.svg',
-  './game.js?v=pbr-materials-1',
+  './game.js?v=emissive-bloom-1',
   './vendor/three.module.js',
   './vendor/glb-loader.js',
-  './assets/bmw-m8-competition-2022-gray.glb?v=pbr-materials-1'
+  './assets/bmw-m8-competition-2022-gray.glb?v=emissive-bloom-1'
 ];
 
 self.addEventListener('install', event => {

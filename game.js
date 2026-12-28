@@ -18,6 +18,156 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.prepend(renderer.domElement);
 
+const sceneTarget = new THREE.WebGLRenderTarget(1, 1, {
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+  format: THREE.RGBAFormat,
+  type: THREE.UnsignedByteType,
+  depthBuffer: true
+});
+sceneTarget.texture.colorSpace = THREE.LinearSRGBColorSpace;
+sceneTarget.texture.generateMipmaps = false;
+
+const bloomTarget = new THREE.WebGLRenderTarget(1, 1, {
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+  format: THREE.RGBAFormat,
+  type: THREE.UnsignedByteType,
+  depthBuffer: false
+});
+bloomTarget.texture.colorSpace = THREE.LinearSRGBColorSpace;
+bloomTarget.texture.generateMipmaps = false;
+const bloomBlurTarget = bloomTarget.clone();
+bloomBlurTarget.texture.colorSpace = THREE.LinearSRGBColorSpace;
+bloomBlurTarget.texture.generateMipmaps = false;
+
+const postScene = new THREE.Scene();
+const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+postQuad.frustumCulled = false;
+postScene.add(postQuad);
+
+const postVertexShader = `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+const brightPassMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    tInput: { value: sceneTarget.texture },
+    uThreshold: { value: 0.64 }
+  },
+  vertexShader: postVertexShader,
+  fragmentShader: `
+    uniform sampler2D tInput;
+    uniform float uThreshold;
+    varying vec2 vUv;
+    void main() {
+      vec3 color = texture2D(tInput, vUv).rgb;
+      float brightness = max(max(color.r, color.g), color.b);
+      float contribution = smoothstep(uThreshold, uThreshold + 0.28, brightness);
+      gl_FragColor = vec4(color * contribution, 1.0);
+    }
+  `,
+  depthTest: false,
+  depthWrite: false,
+  toneMapped: false
+});
+
+const blurMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    tInput: { value: bloomTarget.texture },
+    uDirection: { value: new THREE.Vector2(1, 0) },
+    uTexelSize: { value: new THREE.Vector2(1, 1) }
+  },
+  vertexShader: postVertexShader,
+  fragmentShader: `
+    uniform sampler2D tInput;
+    uniform vec2 uDirection;
+    uniform vec2 uTexelSize;
+    varying vec2 vUv;
+    void main() {
+      vec2 stepUv = uDirection * uTexelSize;
+      vec3 color = texture2D(tInput, vUv).rgb * 0.227027;
+      color += texture2D(tInput, vUv + stepUv * 1.384615).rgb * 0.316216;
+      color += texture2D(tInput, vUv - stepUv * 1.384615).rgb * 0.316216;
+      color += texture2D(tInput, vUv + stepUv * 3.230769).rgb * 0.070270;
+      color += texture2D(tInput, vUv - stepUv * 3.230769).rgb * 0.070270;
+      gl_FragColor = vec4(color, 1.0);
+    }
+  `,
+  depthTest: false,
+  depthWrite: false,
+  toneMapped: false
+});
+
+const compositeMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    tScene: { value: sceneTarget.texture },
+    tBloom: { value: bloomTarget.texture },
+    uStrength: { value: 0.72 }
+  },
+  vertexShader: postVertexShader,
+  fragmentShader: `
+    uniform sampler2D tScene;
+    uniform sampler2D tBloom;
+    uniform float uStrength;
+    varying vec2 vUv;
+    void main() {
+      vec3 sceneColor = texture2D(tScene, vUv).rgb;
+      vec3 bloomColor = texture2D(tBloom, vUv).rgb;
+      gl_FragColor = vec4(sceneColor + bloomColor * uStrength, 1.0);
+      #include <colorspace_fragment>
+    }
+  `,
+  depthTest: false,
+  depthWrite: false,
+  toneMapped: false
+});
+
+function resizeBloomTargets() {
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  const width = Math.max(1, Math.floor(size.x));
+  const height = Math.max(1, Math.floor(size.y));
+  const bloomWidth = Math.max(1, Math.floor(width / 4));
+  const bloomHeight = Math.max(1, Math.floor(height / 4));
+  sceneTarget.setSize(width, height);
+  bloomTarget.setSize(bloomWidth, bloomHeight);
+  bloomBlurTarget.setSize(bloomWidth, bloomHeight);
+  blurMaterial.uniforms.uTexelSize.value.set(1 / bloomWidth, 1 / bloomHeight);
+}
+
+function renderWithBloom() {
+  renderer.setRenderTarget(sceneTarget);
+  renderer.clear();
+  renderer.render(scene, camera);
+
+  renderer.setRenderTarget(bloomTarget);
+  postQuad.material = brightPassMaterial;
+  renderer.render(postScene, postCamera);
+
+  renderer.setRenderTarget(bloomBlurTarget);
+  blurMaterial.uniforms.tInput.value = bloomTarget.texture;
+  blurMaterial.uniforms.uDirection.value.set(1, 0);
+  postQuad.material = blurMaterial;
+  renderer.render(postScene, postCamera);
+
+  renderer.setRenderTarget(bloomTarget);
+  blurMaterial.uniforms.tInput.value = bloomBlurTarget.texture;
+  blurMaterial.uniforms.uDirection.value.set(0, 1);
+  renderer.render(postScene, postCamera);
+
+  renderer.setRenderTarget(null);
+  renderer.clear();
+  compositeMaterial.uniforms.tBloom.value = bloomTarget.texture;
+  postQuad.material = compositeMaterial;
+  renderer.render(postScene, postCamera);
+}
+
+resizeBloomTargets();
+
 // --- Web Audio API Sound Engine ---
 const sound = {
   ctx: null,
@@ -377,7 +527,7 @@ const railPostMat = mat(0x4f5b66, 0.65, 0.5);
 const railStripeMat = mat(0xd9382e, 0.5, 0.15);
 const darkMat = mat(0x101923, 0.6, 0.25);
 const glassMat = mat(0x0c2436, 0.12, 0.45);
-const yellowMat = mat(0xffc64b, 0.4, 0.1);
+const yellowMat = mat(0xffc64b, 0.4, 0.1, { emissive: 0xffa32b, emissiveIntensity: 1.2 });
 const redMat = mat(0xe34a3d, 0.5);
 
 // --- Track Curve ---
@@ -1194,8 +1344,8 @@ function makeCar(color, style = 'sport', model = null) {
   });
   const tire = mat(0x0b0f14, 0.94);
   const rim = mat(0xbac7d2, 0.2, 0.85);
-  const headLamp = mat(0xe6f9ff, 0.15, 0.1, { emissive: 0x80d8ff, emissiveIntensity: 0.6 });
-  const tailLamp = mat(0xff2a2a, 0.2, 0.1, { emissive: 0xd91a1a, emissiveIntensity: 0.8 });
+  const headLamp = mat(0xe6f9ff, 0.15, 0.1, { emissive: 0x80d8ff, emissiveIntensity: 2.2 });
+  const tailLamp = mat(0xff2a2a, 0.2, 0.1, { emissive: 0xd91a1a, emissiveIntensity: 1.7 });
   const trim = mat(0x10151a, 0.34, 0.3);
   const chrome = mat(0xbac7d2, 0.24, 0.82);
   const brake = mat(0x7b2520, 0.45, 0.25);
@@ -1612,7 +1762,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=pbr-materials-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=emissive-bloom-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
@@ -1674,6 +1824,7 @@ $('qualityBtn').addEventListener('click', () => {
   renderer.shadowMap.enabled = highQuality;
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, highQuality ? 1.75 : 1.0));
   renderer.setSize(innerWidth, innerHeight);
+  resizeBloomTargets();
   gpuParticleUniforms.uPixelRatio.value = Math.min(devicePixelRatio || 1, highQuality ? 1.75 : 1.0);
 });
 let installPrompt = null;
@@ -2128,7 +2279,7 @@ function animate(now) {
   gpuParticleUniforms.uTime.value = time;
   if (riverUniform) riverUniform.value = time;
   update(dt);
-  renderer.render(scene, camera);
+  renderWithBloom();
 }
 requestAnimationFrame(animate);
 
@@ -2137,4 +2288,5 @@ addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
   renderer.setSize(innerWidth, innerHeight);
+  resizeBloomTargets();
 });
