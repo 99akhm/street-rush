@@ -1,5 +1,4 @@
 import * as THREE from './vendor/three.module.js';
-import { loadGLB } from './vendor/glb-loader.js';
 
 // STREET RUSH 3D v2.0 — improved visuals, continuous barriers, smooth physics
 const scene = new THREE.Scene();
@@ -1454,23 +1453,14 @@ for (let i = 24; i < SEGMENTS; i += 48) {
   }
 }
 
-// --- Car & Track Selection ---
-const carPresets = [
-  { id: 'inferno', name: 'Inferno GT', color: 0xe52f42, style: 'sport', stats: 'Скорость ★★★☆  Нитро ★★★★' },
-  { id: 'storm', name: 'Storm R', color: 0x39a9ff, style: 'race', stats: 'Скорость ★★★★  Управление ★★★' },
-  { id: 'phantom', name: 'Phantom X', color: 0xb78cff, style: 'wide', stats: 'Скорость ★★★  Нитро ★★★★' },
-  { id: 'm8-competition', name: 'BMW M8 Competition', color: 0x3d4246, model: 'bmw-m8', stats: 'Скорость ★★★★  Управление ★★★★' }
-];
-
+// --- Track Selection ---
 const trackPresets = [
   { id: 'city', name: 'Ночная городская', sky: 0x8ec1de, fog: 0x8ec1de, road: 0x252b33, curbs: 0xe03c31, preview: '' },
   { id: 'neon', name: 'Неоновая кольцевая', sky: 0x18213a, fog: 0x18213a, road: 0x20243a, curbs: 0x31d5cc, preview: 'neon' },
   { id: 'desert', name: 'Закатная канатка', sky: 0xd59661, fog: 0xb9794c, road: 0x5a4a3d, curbs: 0xf2c66d, preview: 'desert' }
 ];
 
-let selectedCar = Number(localStorage.getItem('sr3d_selected_car') || 0);
 let selectedTrack = Number(localStorage.getItem('sr3d_selected_track') || 0);
-selectedCar = Math.max(0, Math.min(carPresets.length - 1, selectedCar));
 selectedTrack = Math.max(0, Math.min(trackPresets.length - 1, selectedTrack));
 
 // --- Car Builder ---
@@ -1727,27 +1717,8 @@ function makeCar(color, style = 'sport', model = null) {
   return root;
 }
 
-let player = makeCar(carPresets[selectedCar].color, carPresets[selectedCar].style);
+let player = makeCar(0x73787d, 'sport');
 scene.add(player);
-
-const rivalOffsets = [-2.2, 2.0, -0.4];
-let rivals = [
-  makeCar(0xffb52e, 'race'),
-  makeCar(0x39a9ff, 'sport'),
-  makeCar(0xb78cff, 'wide')
-];
-rivals.forEach(r => scene.add(r));
-const rivalT = [0.14, 0.47, 0.72];
-const rivalState = rivals.map((_, i) => ({
-  t: rivalT[i],
-  lat: rivalOffsets[i],
-  latVel: 0,
-  speedBoost: 0,
-  hitCooldown: 0,
-  yawOffset: 0,
-  roll: 0,
-  pitch: 0
-}));
 
 // --- Controls (Touch + Keyboard) ---
 const controls = { left: false, right: false, gas: false, brake: false, nitro: false };
@@ -1833,17 +1804,6 @@ function renderMenu() {
       <div class="tag">КИНОШНЫЕ 3D-ГОНКИ</div>
       <div class="menu-grid">
         <div class="select-group">
-          <span class="select-title">Выбор машины</span>
-          <div class="option-list">
-            ${carPresets.map((car, i) => `
-              <button class="option-card ${i === selectedCar ? 'selected' : ''}" data-car="${i}">
-                <div class="car-preview" style="background:${'#' + car.color.toString(16).padStart(6, '0')}"></div>
-                <strong>${car.name}</strong>
-                <span>${car.stats}</span>
-              </button>`).join('')}
-          </div>
-        </div>
-        <div class="select-group">
           <span class="select-title">Выбор трассы</span>
           <div class="option-list">
             ${trackPresets.map((track, i) => `
@@ -1855,6 +1815,7 @@ function renderMenu() {
           </div>
         </div>
       </div>
+      <p class="hint">Пока используется временная машина для заезда.</p>
       <button id="start">НАЧАТЬ ЗАЕЗД</button>
       <p id="load-error" class="hint" role="alert"></p>
       <p class="hint">Кнопки на экране или W / A / S / D</p>`;
@@ -1867,7 +1828,6 @@ function applyTrackTheme() {
   asphaltMat.color.setHex(track.road);
   curbMat.color.setHex(track.curbs);
   localStorage.setItem('sr3d_selected_track', String(selectedTrack));
-  localStorage.setItem('sr3d_selected_car', String(selectedCar));
 }
 
 function showOverlay(html) {
@@ -1883,18 +1843,11 @@ function showOverlay(html) {
     try {
       await resetGame();
     } catch (error) {
-      console.error('Не удалось загрузить модель автомобиля:', error);
-      if (loadError) loadError.textContent = 'Не удалось загрузить BMW M8. Проверьте подключение и попробуйте ещё раз.';
+      console.error('Не удалось начать заезд:', error);
+      if (loadError) loadError.textContent = 'Не удалось начать заезд. Попробуйте ещё раз.';
       startBtn.disabled = false;
       startBtn.textContent = 'НАЧАТЬ ЗАЕЗД';
     }
-  });
-  document.querySelectorAll('[data-car]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      selectedCar = Number(btn.dataset.car);
-      localStorage.setItem('sr3d_selected_car', String(selectedCar));
-      showOverlay(renderMenu());
-    });
   });
   document.querySelectorAll('[data-track]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -1914,18 +1867,9 @@ function placeCar(t) {
 
 async function resetGame() {
   applyTrackTheme();
-  const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=cinematic-visuals-1') : null;
   scene.remove(player);
-  player = makeCar(preset.color, preset.style, model);
+  player = makeCar(0x73787d, 'sport');
   scene.add(player);
-  rivals.forEach(r => scene.remove(r));
-  rivals = [
-    makeCar(0xffb52e, 'race'),
-    makeCar(0x39a9ff, 'sport'),
-    makeCar(0xb78cff, 'wide')
-  ];
-  rivals.forEach(r => scene.add(r));
   speed = 0;
   lateralVel = 0;
   yawVel = 0;
@@ -1940,17 +1884,6 @@ async function resetGame() {
   trackT = 0.012;
   prevT = trackT;
   placeCar(trackT);
-  const initT = [0.14, 0.47, 0.72];
-  for (let i = 0; i < rivalState.length; i++) {
-    rivalState[i].t = initT[i];
-    rivalState[i].lat = rivalOffsets[i];
-    rivalState[i].latVel = 0;
-    rivalState[i].speedBoost = 0;
-    rivalState[i].hitCooldown = 0;
-    rivalState[i].yawOffset = 0;
-    rivalState[i].roll = 0;
-    rivalState[i].pitch = 0;
-  }
   clearControls();
   nitro = 100;
   lapStartTime = 0;
@@ -2060,14 +1993,6 @@ function drawMinimap() {
   mapCtx.lineWidth = 4;
   mapCtx.stroke();
 
-  // Rivals
-  mapCtx.fillStyle = '#68eaff';
-  for (const r of rivals) {
-    mapCtx.beginPath();
-    mapCtx.arc(cx + r.position.x * scale, cy + r.position.z * scale, 2.5, 0, Math.PI * 2);
-    mapCtx.fill();
-  }
-
   // Player
   mapCtx.fillStyle = '#ff4455';
   mapCtx.beginPath();
@@ -2148,158 +2073,6 @@ function update(dt) {
     player.position.addScaledVector(right, lateralVel * dt);
     lateralVel *= Math.max(0, 1 - 5.2 * dt);
 
-    // Rivals moving along lanes with impact recovery
-    const rivalSpeeds = [];
-    for (let i = 0; i < rivals.length; i++) {
-      const st = rivalState[i];
-      st.hitCooldown = Math.max(0, st.hitCooldown - dt);
-      const baseRate = 0.036 + i * 0.0045;
-      const effRate = Math.max(0.008, baseRate + st.speedBoost);
-      st.t = (st.t + dt * effRate) % 1;
-      st.speedBoost *= Math.max(0, 1 - 2.6 * dt);
-
-      const targetLat = rivalOffsets[i];
-      if (st.hitCooldown <= 0) {
-        st.latVel += (targetLat - st.lat) * 2.4 * dt;
-      }
-      st.lat += st.latVel * dt;
-      st.latVel *= Math.max(0, 1 - 4.2 * dt);
-
-      const maxRivalLat = BARRIER_OFFSET - 1.35;
-      if (Math.abs(st.lat) > maxRivalLat) {
-        st.lat = Math.sign(st.lat) * maxRivalLat;
-        st.latVel *= -0.35;
-      }
-
-      st.yawOffset *= Math.max(0, 1 - 5.5 * dt);
-      st.roll *= Math.max(0, 1 - 7.0 * dt);
-      st.pitch *= Math.max(0, 1 - 7.0 * dt);
-
-      const rf = frame(st.t);
-      const rp = rf.p.clone().addScaledVector(rf.side, st.lat);
-      rivals[i].position.set(rp.x, 0.05, rp.z);
-      rivals[i].rotation.y = Math.atan2(rf.tan.x, rf.tan.z) + st.yawOffset;
-      rivals[i].userData.bodyPivot.rotation.z = st.roll;
-      rivals[i].userData.bodyPivot.rotation.x = st.pitch;
-      rivalSpeeds.push(effRate * trackLength);
-    }
-
-    // Car-to-car collision resolution (oriented box / capsule approximation + state sync)
-    const HIT_DIST_X = 2.15;
-    const HIT_DIST_Z = 3.65;
-
-    function syncRivalFromPosition(i) {
-      const st = rivalState[i];
-      const nearR = nearestTrackSample(rivals[i].position);
-      const dxR = rivals[i].position.x - nearR.p.x;
-      const dzR = rivals[i].position.z - nearR.p.z;
-      const maxLat = BARRIER_OFFSET - 1.25;
-      st.lat = Math.max(-maxLat, Math.min(maxLat, dxR * nearR.side.x + dzR * nearR.side.z));
-      st.t = nearR.t;
-      const rf = frame(st.t);
-      const rp = rf.p.clone().addScaledVector(rf.side, st.lat);
-      rivals[i].position.x = rp.x;
-      rivals[i].position.z = rp.z;
-    }
-
-    for (let i = 0; i < rivals.length; i++) {
-      const rCar = rivals[i];
-      const st = rivalState[i];
-      const dx = player.position.x - rCar.position.x;
-      const dz = player.position.z - rCar.position.z;
-
-      // Transform delta into player's local space for realistic car dimensions
-      const localX = dx * right.x + dz * right.z;
-      const localZ = dx * forward.x + dz * forward.z;
-      const overlapX = HIT_DIST_X - Math.abs(localX);
-      const overlapZ = HIT_DIST_Z - Math.abs(localZ);
-
-      if (overlapX > 0 && overlapZ > 0) {
-        let nx, nz, overlap, isSideHit;
-        if (overlapX < overlapZ) {
-          const sign = localX >= 0 ? 1 : -1;
-          nx = right.x * sign;
-          nz = right.z * sign;
-          overlap = overlapX;
-          isSideHit = true;
-        } else {
-          const sign = localZ >= 0 ? 1 : -1;
-          nx = forward.x * sign;
-          nz = forward.z * sign;
-          overlap = overlapZ;
-          isSideHit = false;
-        }
-
-        player.position.x += nx * overlap * 0.55;
-        player.position.z += nz * overlap * 0.55;
-        rCar.position.x -= nx * overlap * 0.45;
-        rCar.position.z -= nz * overlap * 0.45;
-        syncRivalFromPosition(i);
-
-        const rForward = new THREE.Vector3(Math.sin(rCar.rotation.y), 0, Math.cos(rCar.rotation.y));
-        const pVel = forward.clone().multiplyScalar(speed).addScaledVector(right, lateralVel);
-        const rVel = rForward.multiplyScalar(rivalSpeeds[i]);
-
-        const relVx = pVel.x - rVel.x;
-        const relVz = pVel.z - rVel.z;
-        const relNormal = relVx * nx + relVz * nz;
-
-        if (relNormal < 0) {
-          const restitution = 0.62;
-          const impulse = -(1 + restitution) * relNormal * 0.55;
-          const newPVx = pVel.x + nx * impulse;
-          const newPVz = pVel.z + nz * impulse;
-          speed = newPVx * forward.x + newPVz * forward.z;
-          lateralVel = newPVx * right.x + newPVz * right.z;
-
-          const impactStrength = Math.min(1, Math.abs(relNormal) / 14);
-          const sideHit = nx * right.x + nz * right.z;
-          yawVel += (isSideHit ? sideHit * 5.2 : (localX >= 0 ? -1 : 1) * 2.4) * impactStrength;
-          lateralVel += sideHit * Math.max(4.5, Math.abs(relNormal) * 0.45);
-          bodyRoll = Math.max(-0.3, Math.min(0.3, bodyRoll - sideHit * impactStrength * 0.25));
-          bodyPitch = Math.max(-0.16, Math.min(0.16, bodyPitch + (nz * forward.z + nx * forward.x) * impactStrength * 0.12));
-          cameraShake = Math.max(cameraShake, impactStrength * 0.75);
-          spawnSparks(player.position.clone().lerp(rCar.position, 0.5), new THREE.Vector3(nx, 0, nz), 10);
-          spawnTireMark(player.position, player.rotation.y, -0.8);
-          spawnTireMark(player.position, player.rotation.y, 0.8);
-          sound.playImpact(impactStrength);
-
-          st.latVel -= sideHit * Math.max(6, Math.abs(relNormal) * 0.65);
-          st.speedBoost += (isSideHit ? -0.008 : (relNormal < 0 ? 0.022 : -0.022)) * impactStrength;
-          st.yawOffset -= sideHit * impactStrength * 0.34;
-          st.roll += sideHit * impactStrength * 0.28;
-          st.hitCooldown = 0.55;
-        }
-      }
-    }
-
-    // Rival-to-rival collisions with state sync
-    for (let i = 0; i < rivals.length; i++) {
-      for (let j = i + 1; j < rivals.length; j++) {
-        const a = rivals[i], b = rivals[j];
-        const sa = rivalState[i], sb = rivalState[j];
-        const dx = a.position.x - b.position.x;
-        const dz = a.position.z - b.position.z;
-        const dist = Math.hypot(dx, dz);
-        const minRivalDist = 3.1;
-        if (dist > 0.0001 && dist < minRivalDist) {
-          const nx = dx / dist;
-          const nz = dz / dist;
-          const overlap = (minRivalDist - dist) * 0.5;
-          a.position.x += nx * overlap;
-          a.position.z += nz * overlap;
-          b.position.x -= nx * overlap;
-          b.position.z -= nz * overlap;
-          syncRivalFromPosition(i);
-          syncRivalFromPosition(j);
-          sa.latVel += nx * 5.5;
-          sb.latVel -= nx * 5.5;
-          sa.hitCooldown = 0.4;
-          sb.hitCooldown = 0.4;
-        }
-      }
-    }
-
     // Track boundary & smooth guardrail collision
     const near = nearestTrackSample(player.position);
     const delta = new THREE.Vector3(player.position.x - near.p.x, 0, player.position.z - near.p.z);
@@ -2376,13 +2149,7 @@ function update(dt) {
     if (s.life <= 0) s.mesh.visible = false;
   }
 
-  // Race position
-  const playerScore = laps + trackT;
-  let pos = 1;
-  for (const st of rivalState) {
-    if (st.t > playerScore) pos++;
-  }
-  $('pos').textContent = 'POS ' + pos + '/4';
+  $('pos').textContent = 'POS 1/1';
   sound.updateEngine(speed, controls.nitro && nitro > 2, started);
 
   // HUD

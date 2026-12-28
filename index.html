@@ -48,7 +48,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 #card .hint{font-size:12px;color:#8fa6b8;margin-top:12px;margin-bottom:0}
 #start{width:100%;border:0;border-radius:14px;padding:16px;background:linear-gradient(110deg,#32d3e8,#087b9e);color:#fff;font-weight:1000;letter-spacing:.12em;font-size:15px;box-shadow:0 8px 25px #00b9d444;cursor:pointer}
 #start:active{transform:scale(.98)}
-.menu-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.menu-grid{display:grid;grid-template-columns:1fr;gap:10px;margin:14px 0}
 .select-group{text-align:left}
 .select-title{display:block;margin:0 0 7px;color:#91aabd;font-size:10px;font-weight:900;letter-spacing:.16em;text-transform:uppercase}
 .option-list{display:grid;gap:7px}
@@ -58,7 +58,6 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 .option-card span{font-size:9px;color:#9eb3c2;line-height:1.25}
 .option-card.selected{border-color:var(--cyan);background:linear-gradient(145deg,#68eaff22,#ffffff08);box-shadow:0 0 18px #68eaff14}
 .option-card.selected:after{content:"✓";position:absolute;right:7px;top:6px;color:var(--cyan);font-size:11px;font-weight:950}
-.car-preview{width:54px;height:22px;margin:0 0 5px;border-radius:11px 14px 6px 6px;box-shadow:inset 0 -5px #0004,0 3px 8px #0006}
 .track-preview{height:22px;margin:0 0 5px;border-radius:8px;background:linear-gradient(135deg,#26313c 45%,#e6edf2 46%,#26313c 58%)}
 .track-preview.neon{background:linear-gradient(135deg,#11172d 45%,#31e5d2 46%,#11172d 58%)}
 .track-preview.desert{background:linear-gradient(135deg,#9a632f 45%,#f2cd72 46%,#9a632f 58%)}
@@ -73,7 +72,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
  <div class="brand">ХАБИБ ГОНКИ <span>3D</span></div>
  <div id="stats">
   <div id="speed">000 <small>KM/H</small></div>
-  <div class="meta-row"><span id="lap">LAP 1 / 3</span><span id="pos">POS 1/4</span></div>
+  <div class="meta-row"><span id="lap">LAP 1 / 3</span><span id="pos">POS 1/1</span></div>
   <div class="meta-row"><span id="timer">00:00.00</span></div>
   <div id="best">BEST LAP: --:--.--</div>
   <div id="nitro-wrap"><div id="nitro-bar"></div></div>
@@ -109,6 +108,6 @@ if ('serviceWorker' in navigator) {
   });
 }
 </script>
-<script type="module" src="./game.js?v=cinematic-visuals-1"></script>
+<script type="module" src="./game.js?v=single-car-1"></script>
 </body>
 </html>

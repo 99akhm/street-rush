@@ -1,13 +1,12 @@
-const CACHE_NAME = 'habib-racing-pwa-cinematic-visuals-v1';
+const CACHE_NAME = 'habib-racing-pwa-single-car-v1';
 const APP_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon.svg',
-  './game.js?v=cinematic-visuals-1',
+  './game.js?v=single-car-1',
   './vendor/three.module.js',
   './vendor/glb-loader.js',
-  './assets/bmw-m8-competition-2022-gray.glb?v=cinematic-visuals-1'
 ];
 
 self.addEventListener('install', event => {
