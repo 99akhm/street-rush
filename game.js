@@ -2,7 +2,7 @@ import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.m
 
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x9bc8e3);
-scene.fog=new THREE.Fog(0x9bc8e3,75,180);
+scene.fog=new THREE.Fog(0x9bc8e3,95,230);
 const camera=new THREE.PerspectiveCamera(54,innerWidth/innerHeight,.1,260);
 const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));
@@ -14,8 +14,8 @@ scene.add(new THREE.HemisphereLight(0xe4f4ff,0x40513a,2.1));
 const sun=new THREE.DirectionalLight(0xffedcf,2.1);sun.position.set(-25,40,20);scene.add(sun);
 const mat=(c,r=.8,m=0)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
 const grass=mat(0x39734b),asphalt=mat(0x303943),white=mat(0xf1eee2),red=mat(0xd94b43),dark=mat(0x10151c),glass=mat(0x142c3d,.18,.35);
-const ground=new THREE.Mesh(new THREE.PlaneGeometry(180,140),grass);ground.rotation.x=-Math.PI/2;ground.position.y=-.3;scene.add(ground);
-const RX=28,RZ=17,W=6;
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(230,190),grass);ground.rotation.x=-Math.PI/2;ground.position.y=-.3;scene.add(ground);
+const RX=36,RZ=22,W=6;
 function ring(ox,oz,ix,iz,y,material){
  const s=new THREE.Shape();for(let i=0;i<=180;i++){let a=i/180*Math.PI*2,x=Math.cos(a)*ox,z=Math.sin(a)*oz;i?s.lineTo(x,z):s.moveTo(x,z)}
  const h=new THREE.Path();for(let i=180;i>=0;i--){let a=i/180*Math.PI*2,x=Math.cos(a)*ix,z=Math.sin(a)*iz;i===180?h.moveTo(x,z):h.lineTo(x,z)}
@@ -28,6 +28,22 @@ line(RX+W-.25,RZ+W-.25,0xf5f2e8,.17);line(RX-W+.25,RZ-W+.25,0xf5f2e8,.17);
 for(let i=0;i<64;i+=2){let a=i/64*Math.PI*2,b=(i+1)/64*Math.PI*2,p=new THREE.Vector3(Math.cos(a)*RX,.09,Math.sin(a)*RZ),q=new THREE.Vector3(Math.cos(b)*RX,.09,Math.sin(b)*RZ),d=q.clone().sub(p);let m=new THREE.Mesh(new THREE.BoxGeometry(d.length(),.04,.16),white);m.position.copy(p).add(q).multiplyScalar(.5);m.rotation.y=-Math.atan2(d.z,d.x);scene.add(m)}
 // Kerb blocks
 for(let i=0;i<72;i++){let a=i/72*Math.PI*2;for(const sign of [-1,1]){let rx=RX+sign*(W-.25),rz=RZ+sign*(W-.25);let b=new THREE.Mesh(new THREE.BoxGeometry(1.2,.12,.55),i%2?red:white);b.position.set(Math.cos(a)*rx,.13,Math.sin(a)*rz);b.rotation.y=-a;scene.add(b)}}
+// Four alternating chicanes: offset safety blocks make the longer course more technical.
+const barrierMat=mat(0xf0f0e8,.7),barrierRed=mat(0xd63e36,.7);
+function barrier(x,z,w,d){
+ const g=new THREE.Group();
+ const body=new THREE.Mesh(new THREE.BoxGeometry(w,.75,d),barrierMat);body.position.y=.38;g.add(body);
+ for(let i=-Math.floor(w/1.5);i<=Math.floor(w/1.5);i++){
+  const stripe=new THREE.Mesh(new THREE.BoxGeometry(.48,.78,.04),barrierRed);
+  stripe.position.set(i*1.5,.38,d/2+.025);g.add(stripe);
+ }
+ g.position.set(x,0,z);scene.add(g);
+}
+// Staggered gate pairs on the straights. Each leaves a clear alternate lane.
+barrier(-15,-RZ+3.0,5.2,.65); barrier(-15,-RZ-4.1,5.2,.65);
+barrier(15,RZ-3.0,5.2,.65); barrier(15,RZ+4.1,5.2,.65);
+barrier(RX-3.0,-10,.65,5.2); barrier(RX+4.1,-10,.65,5.2);
+barrier(-RX+3.0,10,.65,5.2); barrier(-RX-4.1,10,.65,5.2);
 // Start/finish line: transverse across the road, perpendicular to travel
 for(let i=0;i<16;i++){
  const tile=new THREE.Mesh(new THREE.BoxGeometry(.55,.05,.55),mat(i%2?0x111111:0xffffff));
@@ -40,7 +56,7 @@ const ramp=new THREE.Group();ramp.position.set(0,.1,-RZ);ramp.rotation.y=Math.PI
 const wedge=new THREE.Mesh(new THREE.BoxGeometry(5,1.25,8),rampMat);wedge.position.set(0,.55,0);wedge.rotation.x=-.16;ramp.add(wedge);
 const strip=new THREE.Mesh(new THREE.BoxGeometry(4.5,.08,7.6),rampTop);strip.position.set(0,1.15,.1);strip.rotation.x=-.16;ramp.add(strip);scene.add(ramp);
 // Stadium scenery
-for(let i=0;i<44;i++){let a=i/44*Math.PI*2,x=Math.cos(a)*43,z=Math.sin(a)*31;let trunk=new THREE.Mesh(new THREE.CylinderGeometry(.18,.24,1.8,6),mat(0x65472e));trunk.position.set(x,.7,z);scene.add(trunk);let crown=new THREE.Mesh(new THREE.ConeGeometry(1.5,3.4,7),mat(i%2?0x1e5738:0x286844));crown.position.set(x,3,z);scene.add(crown)}
+for(let i=0;i<44;i++){let a=i/44*Math.PI*2,x=Math.cos(a)*53,z=Math.sin(a)*39;let trunk=new THREE.Mesh(new THREE.CylinderGeometry(.18,.24,1.8,6),mat(0x65472e));trunk.position.set(x,.7,z);scene.add(trunk);let crown=new THREE.Mesh(new THREE.ConeGeometry(1.5,3.4,7),mat(i%2?0x1e5738:0x286844));crown.position.set(x,3,z);scene.add(crown)}
 // Sports coupe model, forward is local +Z
 function makeCar(color){
  const root=new THREE.Group(),paint=mat(color,.24,.68),tire=mat(0x090d12,.95),rim=mat(0x9ba9b5,.25,.8),lamp=mat(0xeaf8ff,.2);
@@ -103,7 +119,7 @@ function update(dt){
  }
  $('speed').innerHTML=String(Math.round(Math.abs(speed)*6)).padStart(3,'0')+' <small>KM/H</small>';$('lap').textContent='LAP '+Math.min(laps+1,3)+' / 3';$('timer').textContent=fmt(time);
  const target=new THREE.Vector3(player.position.x,0,player.position.z);
- const offset=new THREE.Vector3(0,19,17).applyAxisAngle(new THREE.Vector3(0,1,0),player.rotation.y);
+ const offset=new THREE.Vector3(0,16,-18).applyAxisAngle(new THREE.Vector3(0,1,0),player.rotation.y);
  camera.position.lerp(target.clone().add(offset),.085);camera.lookAt(target);
 }
 function animate(now){requestAnimationFrame(animate);const dt=Math.min((now-last)/1000,.033);last=now;update(dt);renderer.render(scene,camera)}
