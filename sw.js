@@ -1,13 +1,13 @@
-const CACHE_NAME = 'habib-racing-pwa-triplanar-v1';
+const CACHE_NAME = 'habib-racing-pwa-gerstner-v1';
 const APP_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon.svg',
-  './game.js?v=triplanar-pwa-1',
+  './game.js?v=gerstner-pwa-1',
   './vendor/three.module.js',
   './vendor/glb-loader.js',
-  './assets/bmw-m8-competition-2022-gray.glb?v=triplanar-pwa-1'
+  './assets/bmw-m8-competition-2022-gray.glb?v=gerstner-pwa-1'
 ];
 
 self.addEventListener('install', event => {

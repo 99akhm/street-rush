@@ -445,6 +445,93 @@ function buildProceduralTerrain() {
 
 buildProceduralTerrain();
 
+// --- Gerstner river ---
+function buildGerstnerRiver() {
+  const riverOffset = 21;
+  const riverWidth = 7.5;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const riverSegments = SEGMENTS;
+
+  for (let i = 0; i <= riverSegments; i++) {
+    const f = trackSamples[i % SEGMENTS];
+    const left = f.p.clone().addScaledVector(f.side, riverOffset - riverWidth / 2);
+    const right = f.p.clone().addScaledVector(f.side, riverOffset + riverWidth / 2);
+    positions.push(left.x, -0.48, left.z, right.x, -0.48, right.z);
+    uvs.push(0, i / riverSegments * 18, 1, i / riverSegments * 18);
+    if (i < riverSegments) {
+      const a = i * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+
+  const riverMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0x277d9c,
+    roughness: 0.14,
+    metalness: 0.08,
+    transmission: 0.12,
+    thickness: 0.8,
+    transparent: true,
+    opacity: 0.82,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  riverMaterial.onBeforeCompile = shader => {
+    shader.uniforms.uGerstnerTime = { value: 0 };
+    riverUniform = shader.uniforms.uGerstnerTime;
+    shader.vertexShader = `
+      uniform float uGerstnerTime;
+      varying vec3 vGerstnerWorldPosition;
+      ${shader.vertexShader}
+    `.replace(
+      '#include <project_vertex>',
+      `vec2 worldXZ = (modelMatrix * vec4(position, 1.0)).xz;
+      vec3 gerstnerOffset = vec3(0.0);
+
+      vec2 d1 = normalize(vec2(0.82, 0.58));
+      float k1 = 6.28318530718 / 5.8;
+      float f1 = k1 * (dot(worldXZ, d1) - sqrt(9.81 / k1) * uGerstnerTime);
+      float a1 = 0.30 / k1;
+      gerstnerOffset.xz += d1 * a1 * cos(f1);
+      gerstnerOffset.y += a1 * sin(f1);
+
+      vec2 d2 = normalize(vec2(-0.45, 0.89));
+      float k2 = 6.28318530718 / 3.4;
+      float f2 = k2 * (dot(worldXZ, d2) - sqrt(9.81 / k2) * uGerstnerTime);
+      float a2 = 0.18 / k2;
+      gerstnerOffset.xz += d2 * a2 * cos(f2);
+      gerstnerOffset.y += a2 * sin(f2);
+
+      vec2 d3 = normalize(vec2(0.96, -0.28));
+      float k3 = 6.28318530718 / 1.9;
+      float f3 = k3 * (dot(worldXZ, d3) - sqrt(9.81 / k3) * uGerstnerTime);
+      float a3 = 0.07 / k3;
+      gerstnerOffset.xz += d3 * a3 * cos(f3);
+      gerstnerOffset.y += a3 * sin(f3);
+
+      transformed += gerstnerOffset;
+      vGerstnerWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      #include <project_vertex>`
+    );
+  };
+  riverMaterial.customProgramCacheKey = () => 'gerstner-river-v1';
+  const river = new THREE.Mesh(geometry, riverMaterial);
+  river.receiveShadow = true;
+  river.renderOrder = 2;
+  scene.add(river);
+  return river;
+}
+
+let riverUniform = null;
+buildGerstnerRiver();
+
 function buildRibbon(offset, width, y, material, uRepeat = 1, vRepeat = 1) {
   const pos = [];
   const uv = [];
@@ -1009,7 +1096,7 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const preset = carPresets[selectedCar];
-  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=triplanar-pwa-1') : null;
+  const model = preset.model ? await loadGLB('./assets/bmw-m8-competition-2022-gray.glb?v=gerstner-pwa-1') : null;
   scene.remove(player);
   player = makeCar(preset.color, preset.style, model);
   scene.add(player);
@@ -1519,6 +1606,7 @@ function animate(now) {
   requestAnimationFrame(animate);
   const dt = Math.min((now - last) / 1000, 0.033);
   last = now;
+  if (riverUniform) riverUniform.value = time;
   update(dt);
   renderer.render(scene, camera);
 }
