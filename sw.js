@@ -1,10 +1,10 @@
-const CACHE_NAME = 'habib-racing-pwa-oval-7km-v1';
+const CACHE_NAME = 'habib-racing-pwa-oval-7km-v2';
 const APP_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon.svg',
-  './game.js?v=oval-7km-v1',
+  './game.js?v=oval-7km-v2',
   './vendor/three.module.js',
   './vendor/glb-loader.js',
 ];

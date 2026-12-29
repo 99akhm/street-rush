@@ -693,12 +693,15 @@ const SEGMENTS = 640;
 
 // Cache track samples for fast lookup and minimap
 const trackSamples = [];
+const trackAngles = [];
 for (let i = 0; i < SEGMENTS; i++) {
   const t = i / SEGMENTS;
   const p = curve.getPointAt(t);
   const tan = curve.getTangentAt(t).normalize();
   const side = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
   trackSamples.push({ t, p, tan, side });
+  const angle = Math.atan2(p.z, p.x);
+  trackAngles.push(angle < 0 ? angle + Math.PI * 2 : angle);
 }
 const TRACK_LENGTH = curve.getLength();
 
@@ -754,12 +757,34 @@ function fbm(x, z) {
 }
 
 function distanceToTrack(x, z) {
+  const radial = Math.hypot(x / (OVAL_MAJOR_RADIUS * OVAL_LENGTH_SCALE), z / (OVAL_MINOR_RADIUS * OVAL_LENGTH_SCALE));
+  if (radial < 0.82 || radial > 1.18) return 100;
+
+  let angle = Math.atan2(z, x);
+  if (angle < 0) angle += Math.PI * 2;
+  let low = 0;
+  let high = trackAngles.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (trackAngles[mid] < angle) low = mid + 1;
+    else high = mid;
+  }
+  let nearestIndex = low % SEGMENTS;
+  const previousIndex = (nearestIndex - 1 + SEGMENTS) % SEGMENTS;
+  const currentAngle = trackAngles[nearestIndex];
+  const previousAngle = trackAngles[previousIndex];
+  const currentDelta = Math.abs(Math.atan2(Math.sin(currentAngle - angle), Math.cos(currentAngle - angle)));
+  const previousDelta = Math.abs(Math.atan2(Math.sin(previousAngle - angle), Math.cos(previousAngle - angle)));
+  if (previousDelta < currentDelta) nearestIndex = previousIndex;
+
   let nearest = Infinity;
-  for (let i = 0; i < trackSamples.length; i += 2) {
+  for (let offset = -8; offset <= 8; offset++) {
+    const i = (nearestIndex + offset + SEGMENTS) % SEGMENTS;
     const p = trackSamples[i].p;
     const dx = x - p.x;
     const dz = z - p.z;
-    nearest = Math.min(nearest, dx * dx + dz * dz);
+    const distanceSquared = dx * dx + dz * dz;
+    if (distanceSquared < nearest) nearest = distanceSquared;
   }
   return Math.sqrt(nearest);
 }
@@ -780,12 +805,16 @@ function isOutsideCleanTrack(x, z, margin = 1.25) {
 
 function buildProceduralTerrain() {
   const size = 4000;
-  const divisions = 200;
+  const divisions = 160;
   const positions = [];
   const uv = [];
   const colors = [];
   const indices = [];
   const step = size / divisions;
+  const low = new THREE.Color(0x4a7848);
+  const high = new THREE.Color(0x777c65);
+  const rock = new THREE.Color(0x8d8978);
+  const color = new THREE.Color();
 
   for (let iz = 0; iz <= divisions; iz++) {
     for (let ix = 0; ix <= divisions; ix++) {
@@ -796,12 +825,11 @@ function buildProceduralTerrain() {
       uv.push(ix / divisions * 42, iz / divisions * 42);
 
       const elevation = THREE.MathUtils.clamp((y + 1.2) / 11, 0, 1);
-      const low = new THREE.Color(0x4a7848);
-      const high = new THREE.Color(0x777c65);
-      const rock = new THREE.Color(0x8d8978);
-      const color = elevation > 0.62
-        ? low.clone().lerp(rock, smoothStep(0.62, 1, elevation))
-        : low.clone().lerp(high, elevation * 0.55);
+      if (elevation > 0.62) {
+        color.copy(low).lerp(rock, smoothStep(0.62, 1, elevation));
+      } else {
+        color.copy(low).lerp(high, elevation * 0.55);
+      }
       colors.push(color.r, color.g, color.b);
     }
   }
