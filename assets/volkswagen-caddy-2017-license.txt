@@ -1,0 +1,9 @@
+Model: Volkswagen caddy 2017
+Author: achrixx (https://sketchfab.com/achrixx)
+Source: https://sketchfab.com/3d-models/volkswagen-caddy-2017-c24d80a2aae249fbb3ca6293a9d961b5
+License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+
+This work is based on "Volkswagen caddy 2017"
+(https://sketchfab.com/3d-models/volkswagen-caddy-2017-c24d80a2aae249fbb3ca6293a9d961b5)
+by achrixx (https://sketchfab.com/achrixx), licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).

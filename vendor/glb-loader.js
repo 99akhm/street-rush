@@ -11,6 +11,19 @@ const componentTypes = {
 
 const itemSizes = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 const isLittleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+const textureWrapModes = {
+  33071: THREE.ClampToEdgeWrapping,
+  33648: THREE.MirroredRepeatWrapping,
+  10497: THREE.RepeatWrapping
+};
+const textureFilters = {
+  9728: THREE.NearestFilter,
+  9729: THREE.LinearFilter,
+  9984: THREE.NearestMipmapNearestFilter,
+  9985: THREE.LinearMipmapNearestFilter,
+  9986: THREE.NearestMipmapLinearFilter,
+  9987: THREE.LinearMipmapLinearFilter
+};
 
 function readAccessor(json, binary, index) {
   const accessor = json.accessors[index];
@@ -45,38 +58,45 @@ function readAccessor(json, binary, index) {
   return { values, itemSize };
 }
 
-function makeMaterial(definition = {}) {
+function makeMaterial(definition = {}, textures = []) {
   const pbr = definition.pbrMetallicRoughness || {};
   const color = pbr.baseColorFactor || [1, 1, 1, 1];
   const isBodyPaint = definition.name === 'gsrteanaj32';
   const isBMWPaint = definition.name === 'carpaint';
+  const isCaddyPaint = definition.name === 'chassis.002';
   const clearcoat = definition.extensions?.KHR_materials_clearcoat;
   const materialColor = new THREE.Color().setRGB(color[0], color[1], color[2], THREE.SRGBColorSpace);
   if (isBodyPaint) materialColor.set(0x747a80);
   if (isBMWPaint) materialColor.set(0xf0f1f2);
+  if (isCaddyPaint) materialColor.set(0x1765b5);
   const emissive = definition.name === 'gsrteanaj32_headlights'
     ? 0xb5d8ff
-    : definition.name === 'gsrteanaj32_taillights' || definition.name === 'redglass'
+    : definition.name === 'gsrteanaj32_taillights' || definition.name === 'redglass' || definition.name === 'Material.048'
       ? 0xff1428
-      : 0x000000;
+      : definition.name === 'Material.005'
+        ? 0xe4f3ff
+        : definition.name === 'Material.011' ? 0xff9d22 : 0x000000;
   const materialOptions = {
     name: definition.name || '',
     color: materialColor,
+    map: pbr.baseColorTexture ? textures[pbr.baseColorTexture.index] : null,
     metalness: pbr.metallicFactor || 0,
     roughness: pbr.roughnessFactor ?? 1,
     opacity: color[3],
     emissive,
-    emissiveIntensity: emissive ? 0.85 : 0,
+    emissiveIntensity: emissive
+      ? definition.name === 'Material.005' ? 0.55 : definition.name === 'Material.011' ? 0.35 : 0.85
+      : 0,
     transparent: definition.alphaMode === 'BLEND' || color[3] < 1,
     side: definition.doubleSided ? THREE.DoubleSide : THREE.FrontSide
   };
-  if (isBodyPaint || isBMWPaint) {
+  if (isBodyPaint || isBMWPaint || isCaddyPaint) {
     return new THREE.MeshPhysicalMaterial({
       ...materialOptions,
-      metalness: isBMWPaint ? 0.48 : 0.58,
-      roughness: isBMWPaint ? 0.24 : 0.28,
-      clearcoat: 1,
-      clearcoatRoughness: 0.12
+      metalness: isCaddyPaint ? 0.62 : isBMWPaint ? 0.48 : 0.58,
+      roughness: isCaddyPaint ? 0.26 : isBMWPaint ? 0.24 : 0.28,
+      clearcoat: isCaddyPaint ? 0.92 : 1,
+      clearcoatRoughness: isCaddyPaint ? 0.14 : 0.12
     });
   }
   if (clearcoat) {
@@ -117,7 +137,41 @@ export async function loadGLB(url) {
   }
   if (!json || !binary) throw new Error('GLB is missing JSON or binary data');
 
-  const materials = (json.materials || []).map(makeMaterial);
+  const textures = await Promise.all((json.textures || []).map(async definition => {
+    const source = json.images?.[definition.source];
+    const viewInfo = source && json.bufferViews[source.bufferView];
+    if (!source || !viewInfo) throw new Error('GLB texture is missing embedded image data');
+    const imageOffset = viewInfo.byteOffset || 0;
+    const imageBytes = binary.subarray(imageOffset, imageOffset + viewInfo.byteLength);
+    const blob = new Blob([imageBytes], { type: source.mimeType || 'application/octet-stream' });
+    let image;
+    if (typeof createImageBitmap === 'function') {
+      image = await createImageBitmap(blob);
+    } else {
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        image = await new Promise((resolve, reject) => {
+          const element = new Image();
+          element.onload = () => resolve(element);
+          element.onerror = () => reject(new Error('GLB texture image could not be decoded'));
+          element.src = objectUrl;
+        });
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+    const sampler = json.samplers?.[definition.sampler] || {};
+    const texture = new THREE.Texture(image);
+    texture.wrapS = textureWrapModes[sampler.wrapS] ?? THREE.RepeatWrapping;
+    texture.wrapT = textureWrapModes[sampler.wrapT] ?? THREE.RepeatWrapping;
+    texture.magFilter = textureFilters[sampler.magFilter] ?? THREE.LinearFilter;
+    texture.minFilter = textureFilters[sampler.minFilter] ?? THREE.LinearMipmapLinearFilter;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.flipY = false;
+    texture.needsUpdate = true;
+    return texture;
+  }));
+  const materials = (json.materials || []).map(definition => makeMaterial(definition, textures));
   const root = new THREE.Group();
 
   function addNode(index, parent) {

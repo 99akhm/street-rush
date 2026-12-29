@@ -1,10 +1,10 @@
-const CACHE_NAME = 'habib-racing-pwa-bmw-m850i-v1';
+const CACHE_NAME = 'habib-racing-pwa-vw-caddy-v2';
 const APP_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon.svg',
-  './game.js?v=bmw-m850i-v1',
+  './game.js?v=vw-caddy-v2',
   './vendor/three.module.js',
   './vendor/glb-loader.js',
 ];

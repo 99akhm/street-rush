@@ -1506,6 +1506,13 @@ const carPresets = [
     description: '2019 · белый кузов',
     color: 0xf0f1f2,
     modelUrl: './assets/bmw-m850i-convertible.glb.gz?v=bmw-m850i-v1'
+  },
+  {
+    id: 'volkswagen-caddy-2017',
+    name: 'Volkswagen Caddy',
+    description: '2017 · синий фургон',
+    color: 0x1765b5,
+    modelUrl: './assets/volkswagen-caddy-2017.glb.gz?v=vw-caddy-v2'
   }
 ];
 let selectedCar = Number(localStorage.getItem('sr3d_selected_car') || 0);
@@ -1526,6 +1533,7 @@ function makeCar(color, style = 'sport', model = null, modelId = 'nissan-teana-j
     const modelRoot = model.clone(true);
     let tireTemplate;
     let rimTemplate;
+    let caddyWheelGroups;
     if (modelId === 'nissan-teana-j32') {
       const wheelParts = {
         tire: modelRoot.getObjectByName('gsrteanaj32_tire2_8'),
@@ -1541,6 +1549,16 @@ function makeCar(color, style = 'sport', model = null, modelId = 'nissan-teana-j
       for (const part of Object.values(wheelParts)) part.parent.remove(part);
     } else if (modelId === 'bmw-m850i-convertible') {
       modelRoot.rotation.y = -Math.PI / 2;
+    } else if (modelId === 'volkswagen-caddy-2017') {
+      caddyWheelGroups = [
+        'ZenvoTyre.008_2',
+        'ZenvoTyre.007_3',
+        'ZenvoTyre.006_4',
+        'ZenvoTyre.005_5'
+      ].map(name => modelRoot.getObjectByName(name));
+      if (caddyWheelGroups.some(group => !group)) {
+        throw new Error('Volkswagen Caddy model is missing a wheel component');
+      }
     }
 
     modelRoot.updateMatrixWorld(true);
@@ -1552,17 +1570,21 @@ function makeCar(color, style = 'sport', model = null, modelId = 'nissan-teana-j
     });
     const dimensions = bounds.getSize(new THREE.Vector3());
     const center = bounds.getCenter(new THREE.Vector3());
-    const fitScale = Math.min(4.6 / dimensions.z, 2.05 / dimensions.x, 1.55 / dimensions.y);
+    const maxHeight = modelId === 'volkswagen-caddy-2017' ? 1.75 : 1.55;
+    const fitScale = Math.min(4.6 / dimensions.z, 2.05 / dimensions.x, maxHeight / dimensions.y);
     modelRoot.scale.setScalar(fitScale);
     const floorOffset = modelId === 'nissan-teana-j32' ? 0 : -bounds.min.y * fitScale;
     modelRoot.position.set(-center.x * fitScale, floorOffset, -center.z * fitScale);
+    modelRoot.updateMatrixWorld(true);
     modelRoot.traverse(part => {
       if (!part.isMesh) return;
       const materials = Array.isArray(part.material) ? part.material : [part.material];
       for (const material of materials) {
         if (!material.isMeshStandardMaterial) continue;
         material.envMap = carEnvironment;
-        material.envMapIntensity = material.name === 'gsrteanaj32' || material.name === 'carpaint'
+        material.envMapIntensity = material.name === 'gsrteanaj32'
+          || material.name === 'carpaint'
+          || material.name === 'chassis.002'
           ? 0.9
           : material.name === 'chrome' ? 0.65 : 0.28;
         material.needsUpdate = true;
@@ -1581,6 +1603,18 @@ function makeCar(color, style = 'sport', model = null, modelId = 'nissan-teana-j
           modelRoot.add(pivot);
           wheels.push({ pivot, front: z > 0, mesh: spin });
         }
+      }
+    } else if (modelId === 'volkswagen-caddy-2017') {
+      for (const wheelGroup of caddyWheelGroups) {
+        const worldCenter = wheelGroup.getWorldPosition(new THREE.Vector3());
+        const localCenter = modelRoot.worldToLocal(worldCenter);
+        const pivot = new THREE.Group();
+        pivot.position.copy(localCenter);
+        modelRoot.add(pivot);
+        const spin = new THREE.Group();
+        pivot.add(spin);
+        spin.attach(wheelGroup);
+        wheels.push({ pivot, front: localCenter.z > 0, mesh: spin });
       }
     }
     bodyPivot.add(modelRoot);
@@ -1835,6 +1869,25 @@ let playerModelId;
 let player = makeCar(0x73787d, 'sport');
 scene.add(player);
 
+function disposeModelResources(model) {
+  const geometries = new Set();
+  const materials = new Set();
+  const textures = new Set();
+  model.traverse(part => {
+    if (!part.isMesh) return;
+    geometries.add(part.geometry);
+    for (const material of Array.isArray(part.material) ? part.material : [part.material]) {
+      materials.add(material);
+      for (const value of Object.values(material)) {
+        if (value?.isTexture && value !== carEnvironment) textures.add(value);
+      }
+    }
+  });
+  for (const geometry of geometries) geometry.dispose();
+  for (const material of materials) material.dispose();
+  for (const texture of textures) texture.dispose();
+}
+
 // --- Controls (Touch + Keyboard) ---
 const controls = { left: false, right: false, gas: false, brake: false, nitro: false };
 
@@ -1923,7 +1976,7 @@ function renderMenu() {
           <div class="option-list">
             ${carPresets.map((car, i) => `
               <button class="option-card ${i === selectedCar ? 'selected' : ''}" data-car="${i}">
-                <div class="track-preview ${i === 1 ? 'bmw-preview' : ''}"></div>
+                <div class="track-preview ${i === 1 ? 'bmw-preview' : i === 2 ? 'caddy-preview' : ''}"></div>
                 <strong>${car.name}</strong>
                 <span>${car.description}</span>
               </button>`).join('')}
@@ -2001,14 +2054,17 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const car = carPresets[selectedCar];
-  if (!playerModel || playerModelId !== car.id) {
-    const model = await loadGLB(car.modelUrl);
-    playerModel = model;
-    playerModelId = car.id;
-  }
+  const previousModel = playerModel;
+  const nextModel = !playerModel || playerModelId !== car.id
+    ? await loadGLB(car.modelUrl)
+    : playerModel;
+  const nextPlayer = makeCar(car.color, 'sport', nextModel, car.id);
   scene.remove(player);
-  player = makeCar(car.color, 'sport', playerModel, car.id);
+  player = nextPlayer;
   scene.add(player);
+  playerModel = nextModel;
+  playerModelId = car.id;
+  if (previousModel && previousModel !== nextModel) disposeModelResources(previousModel);
   speed = 0;
   lateralVel = 0;
   yawVel = 0;
