@@ -358,7 +358,7 @@ scene.add(new THREE.HemisphereLight(0xeef7ff, 0x3b5239, 1.65));
 const sun = new THREE.DirectionalLight(0xfff0d4, 2.3);
 sun.position.set(-55, 85, 45);
 sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.camera.near = 10;
 sun.shadow.camera.far = 220;
 const d = 80;
@@ -466,36 +466,15 @@ function createAsphaltTexture() {
   ctx.fillStyle = '#252b33';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle tire wear lanes
-  const laneGrad = ctx.createLinearGradient(0, 0, 512, 0);
-  laneGrad.addColorStop(0.0, 'rgba(0,0,0,0.22)');
-  laneGrad.addColorStop(0.12, 'rgba(255,255,255,0.03)');
-  laneGrad.addColorStop(0.32, 'rgba(0,0,0,0.18)');
-  laneGrad.addColorStop(0.5, 'rgba(255,255,255,0.02)');
-  laneGrad.addColorStop(0.68, 'rgba(0,0,0,0.18)');
-  laneGrad.addColorStop(0.88, 'rgba(255,255,255,0.03)');
-  laneGrad.addColorStop(1.0, 'rgba(0,0,0,0.22)');
-  ctx.fillStyle = laneGrad;
-  ctx.fillRect(0, 0, 512, 512);
-
-  // Grain noise
-  for (let i = 0; i < 14000; i++) {
+  // Clean asphalt: fine aggregate and natural tonal variation only.
+  for (let i = 0; i < 9000; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    const v = 25 + Math.floor(Math.random() * 48);
-    ctx.fillStyle = `rgba(${v},${v + 2},${v + 6},0.45)`;
-    ctx.fillRect(x, y, 2, 2);
+    const v = 38 + Math.floor(Math.random() * 34);
+    ctx.fillStyle = `rgba(${v},${v + 2},${v + 5},${0.18 + Math.random() * 0.18})`;
+    const size = 1 + Math.floor(Math.random() * 2);
+    ctx.fillRect(x, y, size, size);
   }
-
-  // Crisp edge lines
-  ctx.fillStyle = '#eceef2';
-  ctx.fillRect(18, 0, 12, 512);
-  ctx.fillRect(482, 0, 12, 512);
-
-  // Dashed center line
-  ctx.fillStyle = 'rgba(225,232,240,0.88)';
-  ctx.fillRect(250, 40, 12, 210);
-  ctx.fillRect(250, 310, 12, 160);
 
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
@@ -1494,6 +1473,15 @@ marks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 scene.add(marks);
 let markCursor = 0;
 const markDummy = new THREE.Object3D();
+function clearTrackTireMarks() {
+  markDummy.position.set(0, -100, 0);
+  markDummy.rotation.set(0, 0, 0);
+  markDummy.scale.set(0, 0, 0);
+  markDummy.updateMatrix();
+  for (let i = 0; i < MARK_COUNT; i++) marks.setMatrixAt(i, markDummy.matrix);
+  marks.instanceMatrix.needsUpdate = true;
+  markCursor = 0;
+}
 function spawnTireMark(pos, yaw, offsetSide = 0) {
   const idx = markCursor % MARK_COUNT;
   markCursor++;
@@ -1554,9 +1542,9 @@ const carPresets = [
   }
 ];
 const botConfigs = [
-  { carId: 'nissan-teana-j32', lane: -2.4, startOffset: 0.024, cruiseSpeed: 25.5, phase: 0.5, markerColor: '#42d7ed' },
-  { carId: 'bmw-m850i-convertible', lane: 2.4, startOffset: 0.048, cruiseSpeed: 29, phase: 2.1, markerColor: '#ffb52e' },
-  { carId: 'volkswagen-caddy-2017', lane: 0, startOffset: 0.072, cruiseSpeed: 23.5, phase: 4.0, markerColor: '#ae87ff' }
+  { carId: 'nissan-teana-j32', lane: -2.4, startOffset: 0.024, cruiseSpeed: 25.5, phase: 0.5, aggression: 0.62, markerColor: '#42d7ed' },
+  { carId: 'bmw-m850i-convertible', lane: 2.4, startOffset: 0.048, cruiseSpeed: 29, phase: 2.1, aggression: 0.86, markerColor: '#ffb52e' },
+  { carId: 'volkswagen-caddy-2017', lane: 0, startOffset: 0.072, cruiseSpeed: 23.5, phase: 4.0, aggression: 0.48, markerColor: '#ae87ff' }
 ];
 const carModelPromises = new Map();
 let selectedCar = Number(localStorage.getItem('sr3d_selected_car') || 0);
@@ -2089,6 +2077,7 @@ function placeCar(t) {
 
 async function resetGame() {
   applyTrackTheme();
+  clearTrackTireMarks();
   const car = carPresets[selectedCar];
   const requiredCars = new Map([[car.id, car]]);
   for (const config of botConfigs) {
@@ -2106,16 +2095,21 @@ async function resetGame() {
     const root = makeCar(botCar.color, 'sport', models.get(botCar.id), botCar.id);
     root.traverse(part => {
       if (!part.isMesh) return;
-      part.castShadow = false;
-      part.receiveShadow = false;
+      part.castShadow = true;
+      part.receiveShadow = true;
     });
     return {
       root,
-      progress: startProgress + config.startOffset,
+      progress: (startProgress + config.startOffset) % 1,
+      laps: 0,
       lane: config.lane,
+      targetLane: config.lane,
+      baseLane: config.lane,
       speed: config.cruiseSpeed,
       cruiseSpeed: config.cruiseSpeed,
       phase: config.phase,
+      aggression: config.aggression,
+      collisionCooldown: 0,
       markerColor: config.markerColor
     };
   });
@@ -2226,8 +2220,12 @@ function nearestTrackSample(pos) {
   return trackSamples[bestIdx];
 }
 
+function botRaceProgress(bot) {
+  return (bot.laps || 0) + ((bot.progress % 1) + 1) % 1;
+}
+
 function playerRacePosition(progress = laps + trackT) {
-  return 1 + botRacers.filter(bot => bot.progress > progress).length;
+  return 1 + botRacers.filter(bot => botRaceProgress(bot) > progress).length;
 }
 
 function drawMinimap() {
@@ -2259,6 +2257,15 @@ function drawMinimap() {
   mapCtx.lineWidth = 4;
   mapCtx.stroke();
 
+  // Road half-width and start marker for map readability.
+  mapCtx.beginPath();
+  const start = trackSamples[0].p;
+  mapCtx.moveTo(cx + start.x * scale - 5, cy + start.z * scale);
+  mapCtx.lineTo(cx + start.x * scale + 5, cy + start.z * scale);
+  mapCtx.strokeStyle = '#ffffff';
+  mapCtx.lineWidth = 2;
+  mapCtx.stroke();
+
   for (const bot of botRacers) {
     mapCtx.fillStyle = bot.markerColor;
     mapCtx.beginPath();
@@ -2273,11 +2280,115 @@ function drawMinimap() {
   mapCtx.fill();
 }
 
+function resolveVehicleContacts(dt) {
+  // Player-to-bot physical contacts.
+  for (const bot of botRacers) {
+    const delta = bot.root.position.clone().sub(player.position);
+    delta.y = 0;
+    const distance = delta.length();
+    if (distance > 0.001 && distance < 2.55) {
+      const normal = delta.normalize();
+      const overlap = 2.55 - distance;
+      player.position.addScaledVector(normal, -overlap * 0.42);
+      bot.root.position.addScaledVector(normal, overlap * 0.58);
+      const relativeSpeed = speed - bot.speed;
+      speed *= 0.82;
+      bot.speed *= 0.9;
+      bot.targetLane = THREE.MathUtils.clamp(bot.targetLane - Math.sign(normal.dot(player.position.clone().sub(bot.root.position))) * 0.9, -3.2, 3.2);
+      if (Math.abs(relativeSpeed) > 3 && bot.collisionCooldown <= 0) {
+        cameraShake = Math.max(cameraShake, 0.18);
+        spawnSparks(player.position.clone().lerp(bot.root.position, 0.5), normal, 6);
+        sound.playImpact(0.38);
+        bot.collisionCooldown = 0.45;
+        bot.speed *= 0.72;
+        speed *= 0.72;
+      }
+    }
+  }
+
+  // Bot-to-bot contacts keep them from passing through each other.
+  for (let i = 0; i < botRacers.length; i++) {
+    for (let j = i + 1; j < botRacers.length; j++) {
+      const a = botRacers[i];
+      const b = botRacers[j];
+      const delta = b.root.position.clone().sub(a.root.position);
+      delta.y = 0;
+      const distance = delta.length();
+      if (distance > 0.001 && distance < 2.25) {
+        const normal = delta.normalize();
+        const overlap = 2.25 - distance;
+        a.root.position.addScaledVector(normal, -overlap * 0.5);
+        b.root.position.addScaledVector(normal, overlap * 0.5);
+        a.targetLane = THREE.MathUtils.clamp(a.targetLane - 0.38, -3.2, 3.2);
+        b.targetLane = THREE.MathUtils.clamp(b.targetLane + 0.38, -3.2, 3.2);
+        a.speed *= 0.94;
+        b.speed *= 0.94;
+      }
+    }
+  }
+}
+
 function updateBotRacers(dt) {
   for (const bot of botRacers) {
-    const targetSpeed = bot.cruiseSpeed + Math.sin(time * 0.28 + bot.phase) * 1.3;
+    bot.collisionCooldown = Math.max(0, bot.collisionCooldown - dt);
+
+    let targetLane = bot.baseLane;
+    const lookAhead = bot.progress + 0.008;
+    const ahead = frame(lookAhead);
+    const here = frame(bot.progress);
+    const headingNow = Math.atan2(here.tan.x, here.tan.z);
+    const headingAhead = Math.atan2(ahead.tan.x, ahead.tan.z);
+    const turn = Math.abs(Math.atan2(Math.sin(headingAhead - headingNow), Math.cos(headingAhead - headingNow)));
+    let targetSpeed = bot.cruiseSpeed + Math.sin(time * 0.28 + bot.phase) * 1.4 - turn * 520;
+
+    // Avoid nearby rivals and overtake only when the adjacent lane is clear.
+    for (const rival of botRacers) {
+      if (rival === bot) continue;
+      const distanceAhead = Math.atan2(
+        Math.sin((rival.progress - bot.progress) * Math.PI * 2),
+        Math.cos((rival.progress - bot.progress) * Math.PI * 2)
+      ) / (Math.PI * 2);
+      if (distanceAhead >= 0 && distanceAhead < 0.012) {
+        const sameLane = Math.abs(rival.lane - bot.lane) < 1.7;
+        if (sameLane) {
+          targetSpeed *= 0.72;
+          const options = [-2.4, 0, 2.4];
+          targetLane = options
+            .filter(lane => Math.abs(lane - bot.lane) > 0.1)
+            .sort((a, b) => {
+              const clearA = botRacers.every(other => other === bot || Math.hypot(other.lane - a, other.lane - bot.lane) > 1.8);
+              const clearB = botRacers.every(other => other === bot || Math.hypot(other.lane - b, other.lane - bot.lane) > 1.8);
+              return clearB - clearA;
+            })[0] ?? bot.baseLane;
+        }
+      }
+    }
+
+    // React to the player's position and let slower bots yield.
+    const playerAhead = Math.atan2(
+      Math.sin((trackT - bot.progress) * Math.PI * 2),
+      Math.cos((trackT - bot.progress) * Math.PI * 2)
+    ) / (Math.PI * 2);
+    if (playerAhead >= -0.008 && playerAhead < 0.018) {
+      const playerNear = nearestTrackSample(player.position);
+      const playerLateral = new THREE.Vector3(player.position.x - playerNear.p.x, 0, player.position.z - playerNear.p.z).dot(playerNear.side);
+      if (Math.abs(playerLateral - bot.lane) < 1.8) {
+        targetSpeed *= speed > 0 ? 0.82 : 0.62;
+        if (bot.aggression > 0.7 && Math.abs(playerLateral - bot.baseLane) < 1.8) {
+          targetLane = playerLateral > 0 ? -2.4 : 2.4;
+        }
+      }
+    }
+
+    targetLane = THREE.MathUtils.clamp(targetLane, -3.2, 3.2);
+    bot.targetLane += (targetLane - bot.targetLane) * Math.min(1, dt * (0.9 + bot.aggression));
+    bot.lane += (bot.targetLane - bot.lane) * Math.min(1, dt * 1.8);
     bot.speed += (targetSpeed - bot.speed) * Math.min(1, dt * 0.8);
     bot.progress += bot.speed * dt / TRACK_LENGTH;
+    if (bot.progress >= 1) {
+      bot.progress -= 1;
+      bot.laps++;
+    }
 
     const { p, tan, side } = frame(bot.progress);
     bot.root.position.copy(p).addScaledVector(side, bot.lane);
@@ -2294,6 +2405,8 @@ function updateBotRacers(dt) {
     }
     bot.root.userData.bodyPivot.rotation.z = THREE.MathUtils.clamp(-headingDelta * 1.8, -0.035, 0.035);
   }
+
+  resolveVehicleContacts(dt);
 }
 
 function update(dt) {
