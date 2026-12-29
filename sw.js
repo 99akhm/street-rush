@@ -1,10 +1,10 @@
-const CACHE_NAME = 'habib-racing-pwa-vw-caddy-v2';
+const CACHE_NAME = 'habib-racing-pwa-three-bots-v2';
 const APP_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon.svg',
-  './game.js?v=vw-caddy-v2',
+  './game.js?v=three-bots-v2',
   './vendor/three.module.js',
   './vendor/glb-loader.js',
 ];

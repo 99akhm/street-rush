@@ -691,6 +691,7 @@ for (let i = 0; i < SEGMENTS; i++) {
   const side = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
   trackSamples.push({ t, p, tan, side });
 }
+const TRACK_LENGTH = curve.getLength();
 
 function frame(t) {
   const norm = ((t % 1) + 1) % 1;
@@ -1515,6 +1516,12 @@ const carPresets = [
     modelUrl: './assets/volkswagen-caddy-2017.glb.gz?v=vw-caddy-v2'
   }
 ];
+const botConfigs = [
+  { carId: 'nissan-teana-j32', lane: -2.4, startOffset: 0.024, cruiseSpeed: 25.5, phase: 0.5, markerColor: '#42d7ed' },
+  { carId: 'bmw-m850i-convertible', lane: 2.4, startOffset: 0.048, cruiseSpeed: 29, phase: 2.1, markerColor: '#ffb52e' },
+  { carId: 'volkswagen-caddy-2017', lane: 0, startOffset: 0.072, cruiseSpeed: 23.5, phase: 4.0, markerColor: '#ae87ff' }
+];
+const carModelPromises = new Map();
 let selectedCar = Number(localStorage.getItem('sr3d_selected_car') || 0);
 selectedCar = Number.isInteger(selectedCar)
   ? Math.max(0, Math.min(carPresets.length - 1, selectedCar))
@@ -1864,29 +1871,21 @@ function makeCar(color, style = 'sport', model = null, modelId = 'nissan-teana-j
   return root;
 }
 
-let playerModel;
-let playerModelId;
+function getCarModel(car) {
+  let modelPromise = carModelPromises.get(car.id);
+  if (!modelPromise) {
+    modelPromise = loadGLB(car.modelUrl).catch(error => {
+      carModelPromises.delete(car.id);
+      throw error;
+    });
+    carModelPromises.set(car.id, modelPromise);
+  }
+  return modelPromise;
+}
+
+let botRacers = [];
 let player = makeCar(0x73787d, 'sport');
 scene.add(player);
-
-function disposeModelResources(model) {
-  const geometries = new Set();
-  const materials = new Set();
-  const textures = new Set();
-  model.traverse(part => {
-    if (!part.isMesh) return;
-    geometries.add(part.geometry);
-    for (const material of Array.isArray(part.material) ? part.material : [part.material]) {
-      materials.add(material);
-      for (const value of Object.values(material)) {
-        if (value?.isTexture && value !== carEnvironment) textures.add(value);
-      }
-    }
-  });
-  for (const geometry of geometries) geometry.dispose();
-  for (const material of materials) material.dispose();
-  for (const texture of textures) texture.dispose();
-}
 
 // --- Controls (Touch + Keyboard) ---
 const controls = { left: false, right: false, gas: false, brake: false, nitro: false };
@@ -2016,7 +2015,7 @@ function showOverlay(html) {
   const startBtn = $('start');
   if (startBtn) startBtn.addEventListener('click', async () => {
     startBtn.disabled = true;
-    startBtn.textContent = 'ЗАГРУЗКА...';
+    startBtn.textContent = 'ЗАГРУЗКА АВТОМОБИЛЕЙ...';
     const loadError = $('load-error');
     if (loadError) loadError.textContent = '';
     try {
@@ -2054,17 +2053,41 @@ function placeCar(t) {
 async function resetGame() {
   applyTrackTheme();
   const car = carPresets[selectedCar];
-  const previousModel = playerModel;
-  const nextModel = !playerModel || playerModelId !== car.id
-    ? await loadGLB(car.modelUrl)
-    : playerModel;
-  const nextPlayer = makeCar(car.color, 'sport', nextModel, car.id);
+  const requiredCars = new Map([[car.id, car]]);
+  for (const config of botConfigs) {
+    const botCar = carPresets.find(preset => preset.id === config.carId);
+    if (!botCar) throw new Error(`Missing bot car preset: ${config.carId}`);
+    requiredCars.set(botCar.id, botCar);
+  }
+  const models = new Map(await Promise.all(
+    [...requiredCars].map(async ([id, preset]) => [id, await getCarModel(preset)])
+  ));
+  const startProgress = 0.012;
+  const nextPlayer = makeCar(car.color, 'sport', models.get(car.id), car.id);
+  const nextBots = botConfigs.map(config => {
+    const botCar = requiredCars.get(config.carId);
+    const root = makeCar(botCar.color, 'sport', models.get(botCar.id), botCar.id);
+    root.traverse(part => {
+      if (!part.isMesh) return;
+      part.castShadow = false;
+      part.receiveShadow = false;
+    });
+    return {
+      root,
+      progress: startProgress + config.startOffset,
+      lane: config.lane,
+      speed: config.cruiseSpeed,
+      cruiseSpeed: config.cruiseSpeed,
+      phase: config.phase,
+      markerColor: config.markerColor
+    };
+  });
   scene.remove(player);
+  for (const bot of botRacers) scene.remove(bot.root);
   player = nextPlayer;
   scene.add(player);
-  playerModel = nextModel;
-  playerModelId = car.id;
-  if (previousModel && previousModel !== nextModel) disposeModelResources(previousModel);
+  botRacers = nextBots;
+  for (const bot of botRacers) scene.add(bot.root);
   speed = 0;
   lateralVel = 0;
   yawVel = 0;
@@ -2076,9 +2099,10 @@ async function resetGame() {
   laps = 0;
   air = 0;
   vertical = 0;
-  trackT = 0.012;
+  trackT = startProgress;
   prevT = trackT;
   placeCar(trackT);
+  updateBotRacers(0);
   clearControls();
   nitro = 100;
   lapStartTime = 0;
@@ -2165,6 +2189,10 @@ function nearestTrackSample(pos) {
   return trackSamples[bestIdx];
 }
 
+function playerRacePosition(progress = laps + trackT) {
+  return 1 + botRacers.filter(bot => bot.progress > progress).length;
+}
+
 function drawMinimap() {
   const w = mapCanvas.width;
   const h = mapCanvas.height;
@@ -2188,11 +2216,41 @@ function drawMinimap() {
   mapCtx.lineWidth = 4;
   mapCtx.stroke();
 
+  for (const bot of botRacers) {
+    mapCtx.fillStyle = bot.markerColor;
+    mapCtx.beginPath();
+    mapCtx.arc(cx + bot.root.position.x * scale, cy + bot.root.position.z * scale, 3, 0, Math.PI * 2);
+    mapCtx.fill();
+  }
+
   // Player
   mapCtx.fillStyle = '#ff4455';
   mapCtx.beginPath();
   mapCtx.arc(cx + player.position.x * scale, cy + player.position.z * scale, 3.8, 0, Math.PI * 2);
   mapCtx.fill();
+}
+
+function updateBotRacers(dt) {
+  for (const bot of botRacers) {
+    const targetSpeed = bot.cruiseSpeed + Math.sin(time * 0.28 + bot.phase) * 1.3;
+    bot.speed += (targetSpeed - bot.speed) * Math.min(1, dt * 0.8);
+    bot.progress += bot.speed * dt / TRACK_LENGTH;
+
+    const { p, tan, side } = frame(bot.progress);
+    bot.root.position.copy(p).addScaledVector(side, bot.lane);
+    bot.root.position.y = 0.05;
+    bot.root.rotation.y = Math.atan2(tan.x, tan.z);
+
+    const nextTangent = frame(bot.progress + 0.002).tan;
+    const heading = Math.atan2(tan.x, tan.z);
+    const nextHeading = Math.atan2(nextTangent.x, nextTangent.z);
+    const headingDelta = Math.atan2(Math.sin(nextHeading - heading), Math.cos(nextHeading - heading));
+    for (const wheel of bot.root.userData.wheels) {
+      if (wheel.front) wheel.pivot.rotation.y = THREE.MathUtils.clamp(headingDelta * 12, -0.42, 0.42);
+      wheel.mesh.rotation.x += bot.speed * dt * 2.2;
+    }
+    bot.root.userData.bodyPivot.rotation.z = THREE.MathUtils.clamp(-headingDelta * 1.8, -0.035, 0.035);
+  }
 }
 
 function update(dt) {
@@ -2309,9 +2367,11 @@ function update(dt) {
         started = false;
         speed = 0;
         clearControls();
+        const finishPosition = playerRacePosition(laps + nowT);
         showOverlay(`
           <h1>FINISH!</h1>
           <div class="tag">RACE COMPLETE</div>
+          <p>Место: <strong>${finishPosition} / ${botRacers.length + 1}</strong></p>
           <p>Твоё время: <strong>${fmt(time)}</strong></p>
           <button id="start">ЕЩЁ ЗАЕЗД</button>
         `);
@@ -2335,6 +2395,8 @@ function update(dt) {
     }
   }
 
+  if (started) updateBotRacers(dt);
+
   // Sparks update
   for (const s of sparks) {
     if (s.life <= 0) continue;
@@ -2344,7 +2406,7 @@ function update(dt) {
     if (s.life <= 0) s.mesh.visible = false;
   }
 
-  $('pos').textContent = 'POS 1/1';
+  $('pos').textContent = `POS ${playerRacePosition()}/${botRacers.length + 1}`;
   sound.updateEngine(speed, controls.nitro && nitro > 2, started);
 
   // HUD
