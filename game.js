@@ -4,10 +4,10 @@ import { loadGLB } from './vendor/glb-loader.js';
 // STREET RUSH 3D v2.0 — improved visuals, continuous barriers, smooth physics
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x8ec1de);
-scene.fog = new THREE.Fog(0x8ec1de, 120, 310);
+scene.fog = new THREE.Fog(0x8ec1de, 900, 3300);
 const GROUND_Y = 0.05;
 
-const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 450);
+const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 5000);
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
 renderer.setSize(innerWidth, innerHeight);
@@ -368,6 +368,7 @@ sun.shadow.camera.top = d;
 sun.shadow.camera.bottom = -d;
 sun.shadow.bias = -0.0005;
 scene.add(sun);
+scene.add(sun.target);
 
 // --- Atmospheric scattering sky ---
 const atmosphereUniforms = {
@@ -416,7 +417,7 @@ const atmosphereMaterial = new THREE.ShaderMaterial({
   depthWrite: false,
   fog: false
 });
-const atmosphere = new THREE.Mesh(new THREE.SphereGeometry(340, 48, 24), atmosphereMaterial);
+const atmosphere = new THREE.Mesh(new THREE.SphereGeometry(3000, 48, 24), atmosphereMaterial);
 atmosphere.renderOrder = -10;
 scene.add(atmosphere);
 
@@ -669,13 +670,21 @@ const yellowMat = mat(0xffc64b, 0.4, 0.1, { emissive: 0xffa32b, emissiveIntensit
 const redMat = mat(0xe34a3d, 0.5);
 
 // --- Track Curve ---
-const anchors = [
-  [0, 0, 43], [17, 0, 43], [30, 0, 37], [36, 0, 25], [34, 0, 13], [25, 0, 5], [12, 0, 3],
-  [5, 0, -7], [10, 0, -20], [23, 0, -29], [30, 0, -42], [22, 0, -53], [7, 0, -57],
-  [-10, 0, -54], [-25, 0, -45], [-34, 0, -32], [-32, 0, -19], [-22, 0, -10],
-  [-31, 0, 1], [-39, 0, 14], [-36, 0, 28], [-25, 0, 39], [-11, 0, 44]
-].map(p => new THREE.Vector3(...p));
-
+const TARGET_LAP_METERS = 7000;
+const OVAL_MAJOR_RADIUS = 1580;
+const OVAL_MINOR_RADIUS = 500;
+const rawOvalAnchors = [];
+for (let i = 0; i < 64; i++) {
+  const angle = (i / 64) * Math.PI * 2;
+  rawOvalAnchors.push(new THREE.Vector3(
+    Math.cos(angle) * OVAL_MAJOR_RADIUS,
+    0,
+    Math.sin(angle) * OVAL_MINOR_RADIUS
+  ));
+}
+const rawOvalCurve = new THREE.CatmullRomCurve3(rawOvalAnchors, true, 'catmullrom', 0.22);
+const OVAL_LENGTH_SCALE = TARGET_LAP_METERS / rawOvalCurve.getLength();
+const anchors = rawOvalAnchors.map(point => point.clone().multiplyScalar(OVAL_LENGTH_SCALE));
 const curve = new THREE.CatmullRomCurve3(anchors, true, 'catmullrom', 0.22);
 const ROAD_W = 10.6;
 const BARRIER_OFFSET = ROAD_W / 2 + 1.55;
@@ -770,8 +779,8 @@ function isOutsideCleanTrack(x, z, margin = 1.25) {
 }
 
 function buildProceduralTerrain() {
-  const size = 420;
-  const divisions = 140;
+  const size = 4000;
+  const divisions = 200;
   const positions = [];
   const uv = [];
   const colors = [];
@@ -1988,7 +1997,7 @@ function renderMenu() {
               <button class="option-card ${i === selectedTrack ? 'selected' : ''}" data-track="${i}">
                 <div class="track-preview ${track.preview}"></div>
                 <strong>${track.name}</strong>
-                <span>${i === 0 ? 'Классический асфальт' : i === 1 ? 'Тёмное небо и Неон' : 'Песочный закат'}</span>
+                <span>${i === 0 ? 'Классический асфальт · 7 км круг' : i === 1 ? 'Тёмное небо и Неон · 7 км круг' : 'Песочный закат · 7 км круг'}</span>
               </button>`).join('')}
           </div>
         </div>
@@ -2198,7 +2207,13 @@ function drawMinimap() {
   const h = mapCanvas.height;
   mapCtx.clearRect(0, 0, w, h);
 
-  const scale = 1.05;
+  let maxX = 0;
+  let maxZ = 0;
+  for (const sample of trackSamples) {
+    maxX = Math.max(maxX, Math.abs(sample.p.x));
+    maxZ = Math.max(maxZ, Math.abs(sample.p.z));
+  }
+  const scale = Math.min((w - 12) / (maxX * 2), (h - 16) / (maxZ * 2));
   const cx = w / 2;
   const cy = h / 2 + 6;
 
@@ -2421,6 +2436,9 @@ function update(dt) {
   camera.updateProjectionMatrix();
 
   const carPos = new THREE.Vector3(player.position.x, player.position.y, player.position.z);
+  sun.position.set(carPos.x - 55, carPos.y + 85, carPos.z + 45);
+  sun.target.position.copy(carPos);
+  sun.target.updateWorldMatrix(true, false);
   const chaseDistance = boosting ? 15.1 : 13.8;
   const chaseHeight = boosting ? 7.1 : 7.6;
   const camOffset = new THREE.Vector3(0, chaseHeight, -chaseDistance).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.rotation.y);
