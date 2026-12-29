@@ -49,11 +49,16 @@ function makeMaterial(definition = {}) {
   const pbr = definition.pbrMetallicRoughness || {};
   const color = pbr.baseColorFactor || [1, 1, 1, 1];
   const isBodyPaint = definition.name === 'gsrteanaj32';
+  const isBMWPaint = definition.name === 'carpaint';
+  const clearcoat = definition.extensions?.KHR_materials_clearcoat;
   const materialColor = new THREE.Color().setRGB(color[0], color[1], color[2], THREE.SRGBColorSpace);
   if (isBodyPaint) materialColor.set(0x747a80);
+  if (isBMWPaint) materialColor.set(0xf0f1f2);
   const emissive = definition.name === 'gsrteanaj32_headlights'
     ? 0xb5d8ff
-    : definition.name === 'gsrteanaj32_taillights' ? 0xff1428 : 0x000000;
+    : definition.name === 'gsrteanaj32_taillights' || definition.name === 'redglass'
+      ? 0xff1428
+      : 0x000000;
   const materialOptions = {
     name: definition.name || '',
     color: materialColor,
@@ -65,13 +70,20 @@ function makeMaterial(definition = {}) {
     transparent: definition.alphaMode === 'BLEND' || color[3] < 1,
     side: definition.doubleSided ? THREE.DoubleSide : THREE.FrontSide
   };
-  if (isBodyPaint) {
+  if (isBodyPaint || isBMWPaint) {
     return new THREE.MeshPhysicalMaterial({
       ...materialOptions,
-      metalness: 0.58,
-      roughness: 0.28,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.18
+      metalness: isBMWPaint ? 0.48 : 0.58,
+      roughness: isBMWPaint ? 0.24 : 0.28,
+      clearcoat: 1,
+      clearcoatRoughness: 0.12
+    });
+  }
+  if (clearcoat) {
+    return new THREE.MeshPhysicalMaterial({
+      ...materialOptions,
+      clearcoat: clearcoat.clearcoatFactor ?? 0,
+      clearcoatRoughness: clearcoat.clearcoatRoughnessFactor ?? 0
     });
   }
   return new THREE.MeshStandardMaterial(materialOptions);

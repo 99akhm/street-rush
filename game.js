@@ -1492,29 +1492,56 @@ const trackPresets = [
   { id: 'desert', name: 'Закатная канатка', sky: 0xd59661, fog: 0xb9794c, road: 0x5a4a3d, curbs: 0xf2c66d, preview: 'desert' }
 ];
 
+const carPresets = [
+  {
+    id: 'nissan-teana-j32',
+    name: 'Nissan Teana J32',
+    description: '2012 · серебристый седан',
+    color: 0x73787d,
+    modelUrl: './assets/nissan-teana-j32.glb.gz?v=nissan-teana-v2'
+  },
+  {
+    id: 'bmw-m850i-convertible',
+    name: 'BMW M850i Кабриолет',
+    description: '2019 · белый кузов',
+    color: 0xf0f1f2,
+    modelUrl: './assets/bmw-m850i-convertible.glb.gz?v=bmw-m850i-v1'
+  }
+];
+let selectedCar = Number(localStorage.getItem('sr3d_selected_car') || 0);
+selectedCar = Number.isInteger(selectedCar)
+  ? Math.max(0, Math.min(carPresets.length - 1, selectedCar))
+  : 0;
+
 let selectedTrack = Number(localStorage.getItem('sr3d_selected_track') || 0);
 selectedTrack = Math.max(0, Math.min(trackPresets.length - 1, selectedTrack));
 
 // --- Car Builder ---
-function makeCar(color, style = 'sport', model = null) {
+function makeCar(color, style = 'sport', model = null, modelId = 'nissan-teana-j32') {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
   if (model) {
     const modelRoot = model.clone(true);
-    const wheelParts = {
-      tire: modelRoot.getObjectByName('gsrteanaj32_tire2_8'),
-      rim: modelRoot.getObjectByName('gsrteanaj32_wheel_kranze_9'),
-      unusedTire: modelRoot.getObjectByName('gsrteanaj32_tire_32'),
-      unusedRim: modelRoot.getObjectByName('gsrteanaj32_wheel_67')
-    };
-    if (Object.values(wheelParts).some(part => !part)) {
-      throw new Error('Nissan Teana model is missing a wheel component');
+    let tireTemplate;
+    let rimTemplate;
+    if (modelId === 'nissan-teana-j32') {
+      const wheelParts = {
+        tire: modelRoot.getObjectByName('gsrteanaj32_tire2_8'),
+        rim: modelRoot.getObjectByName('gsrteanaj32_wheel_kranze_9'),
+        unusedTire: modelRoot.getObjectByName('gsrteanaj32_tire_32'),
+        unusedRim: modelRoot.getObjectByName('gsrteanaj32_wheel_67')
+      };
+      if (Object.values(wheelParts).some(part => !part)) {
+        throw new Error('Nissan Teana model is missing a wheel component');
+      }
+      tireTemplate = wheelParts.tire.clone(true);
+      rimTemplate = wheelParts.rim.clone(true);
+      for (const part of Object.values(wheelParts)) part.parent.remove(part);
+    } else if (modelId === 'bmw-m850i-convertible') {
+      modelRoot.rotation.y = -Math.PI / 2;
     }
-    const tireTemplate = wheelParts.tire.clone(true);
-    const rimTemplate = wheelParts.rim.clone(true);
-    for (const part of Object.values(wheelParts)) part.parent.remove(part);
 
     modelRoot.updateMatrixWorld(true);
     const bounds = new THREE.Box3();
@@ -1527,28 +1554,33 @@ function makeCar(color, style = 'sport', model = null) {
     const center = bounds.getCenter(new THREE.Vector3());
     const fitScale = Math.min(4.6 / dimensions.z, 2.05 / dimensions.x, 1.55 / dimensions.y);
     modelRoot.scale.setScalar(fitScale);
-    modelRoot.position.set(-center.x * fitScale, 0, -center.z * fitScale);
+    const floorOffset = modelId === 'nissan-teana-j32' ? 0 : -bounds.min.y * fitScale;
+    modelRoot.position.set(-center.x * fitScale, floorOffset, -center.z * fitScale);
     modelRoot.traverse(part => {
       if (!part.isMesh) return;
       const materials = Array.isArray(part.material) ? part.material : [part.material];
       for (const material of materials) {
         if (!material.isMeshStandardMaterial) continue;
         material.envMap = carEnvironment;
-        material.envMapIntensity = material.name === 'gsrteanaj32' ? 0.9 : 0.28;
+        material.envMapIntensity = material.name === 'gsrteanaj32' || material.name === 'carpaint'
+          ? 0.9
+          : material.name === 'chrome' ? 0.65 : 0.28;
         material.needsUpdate = true;
       }
     });
     const wheels = [];
-    for (const z of [-1.34, 1.34]) {
-      for (const side of [-1, 1]) {
-        const pivot = new THREE.Group();
-        pivot.position.set(side * 0.76, 0.32, z);
-        const spin = new THREE.Group();
-        spin.rotation.y = side < 0 ? Math.PI : 0;
-        spin.add(tireTemplate.clone(true), rimTemplate.clone(true));
-        pivot.add(spin);
-        modelRoot.add(pivot);
-        wheels.push({ pivot, front: z > 0, mesh: spin });
+    if (modelId === 'nissan-teana-j32') {
+      for (const z of [-1.34, 1.34]) {
+        for (const side of [-1, 1]) {
+          const pivot = new THREE.Group();
+          pivot.position.set(side * 0.76, 0.32, z);
+          const spin = new THREE.Group();
+          spin.rotation.y = side < 0 ? Math.PI : 0;
+          spin.add(tireTemplate.clone(true), rimTemplate.clone(true));
+          pivot.add(spin);
+          modelRoot.add(pivot);
+          wheels.push({ pivot, front: z > 0, mesh: spin });
+        }
       }
     }
     bodyPivot.add(modelRoot);
@@ -1799,6 +1831,7 @@ function makeCar(color, style = 'sport', model = null) {
 }
 
 let playerModel;
+let playerModelId;
 let player = makeCar(0x73787d, 'sport');
 scene.add(player);
 
@@ -1886,6 +1919,17 @@ function renderMenu() {
       <div class="tag">КИНОШНЫЕ 3D-ГОНКИ</div>
       <div class="menu-grid">
         <div class="select-group">
+          <span class="select-title">Выбор автомобиля</span>
+          <div class="option-list">
+            ${carPresets.map((car, i) => `
+              <button class="option-card ${i === selectedCar ? 'selected' : ''}" data-car="${i}">
+                <div class="track-preview ${i === 1 ? 'bmw-preview' : ''}"></div>
+                <strong>${car.name}</strong>
+                <span>${car.description}</span>
+              </button>`).join('')}
+          </div>
+        </div>
+        <div class="select-group">
           <span class="select-title">Выбор трассы</span>
           <div class="option-list">
             ${trackPresets.map((track, i) => `
@@ -1897,7 +1941,7 @@ function renderMenu() {
           </div>
         </div>
       </div>
-      <p class="hint">Nissan Teana J32 · 2012 · серебристый кузов</p>
+      <p class="hint">${carPresets[selectedCar].name} · ${carPresets[selectedCar].description}</p>
       <button id="start">НАЧАТЬ ЗАЕЗД</button>
       <p id="load-error" class="hint" role="alert"></p>
       <p class="hint">Кнопки на экране или W / A / S / D</p>`;
@@ -1938,6 +1982,13 @@ function showOverlay(html) {
       showOverlay(renderMenu());
     });
   });
+  document.querySelectorAll('[data-car]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      selectedCar = Number(btn.dataset.car);
+      localStorage.setItem('sr3d_selected_car', String(selectedCar));
+      showOverlay(renderMenu());
+    });
+  });
 }
 
 function placeCar(t) {
@@ -1949,11 +2000,14 @@ function placeCar(t) {
 
 async function resetGame() {
   applyTrackTheme();
-  if (!playerModel) {
-    playerModel = await loadGLB('./assets/nissan-teana-j32.glb.gz?v=nissan-teana-v2');
+  const car = carPresets[selectedCar];
+  if (!playerModel || playerModelId !== car.id) {
+    const model = await loadGLB(car.modelUrl);
+    playerModel = model;
+    playerModelId = car.id;
   }
   scene.remove(player);
-  player = makeCar(0x73787d, 'sport', playerModel);
+  player = makeCar(car.color, 'sport', playerModel, car.id);
   scene.add(player);
   speed = 0;
   lateralVel = 0;

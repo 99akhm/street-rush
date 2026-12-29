@@ -1,10 +1,10 @@
-const CACHE_NAME = 'habib-racing-pwa-nissan-teana-v2';
+const CACHE_NAME = 'habib-racing-pwa-bmw-m850i-v1';
 const APP_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon.svg',
-  './game.js?v=nissan-teana-v2',
+  './game.js?v=bmw-m850i-v1',
   './vendor/three.module.js',
   './vendor/glb-loader.js',
 ];
